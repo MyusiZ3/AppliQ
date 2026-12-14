@@ -1,12 +1,14 @@
-# ==========================================
-# AppliQ - Auto Build & GitHub Release
-# ==========================================
+# ========================================================
+# AppliQ - Auto Bump, Build, GitHub Pages + Release Deploy
+# ========================================================
 param(
     [ValidateSet("patch", "minor", "major", "none", "")]
-    [string]$Bump = ""
+    [string]$Bump = "",
+    [switch]$SkipGitPush,
+    [switch]$ForceBuild
 )
 
-Write-Host "--- Memulai proses Build & Release AppliQ ---" -ForegroundColor Cyan
+Write-Host "--- Memulai proses Auto-Deploy AppliQ ---" -ForegroundColor Cyan
 
 # 1. Ambil & Kelola Versi (Auto-Bump Support)
 $pubspec = Get-Content "pubspec.yaml" -Raw
@@ -17,7 +19,7 @@ if ($pubspec -match "version:\s*([^\s#]+)") {
     $buildNumber = if ($versionParts.Length -gt 1) { [int]$versionParts[1] } else { 1 }
 } else {
     Write-Host "[ERROR] Gagal membaca versi dari pubspec.yaml" -ForegroundColor Red
-    exit
+    exit 1
 }
 
 if (-not $Bump) {
@@ -75,20 +77,20 @@ if ($Bump -and $Bump -ne "none") {
     $fullVersion = $newFullVersion
 }
 
-Write-Host "[OK] Versi target release: $versionName (Build: $fullVersion)" -ForegroundColor Green
+Write-Host "[OK] Versi target release: v$versionName (Full: $fullVersion)" -ForegroundColor Green
 
-# 2. Build APK (Hanya jika belum ada atau versi berubah)
+# 2. Build APK (Hanya jika belum ada, versi berubah, atau -ForceBuild)
 Write-Host "--- Memeriksa Build APK ---" -ForegroundColor Yellow
 $lastVersionFile = "build\app\outputs\flutter-apk\last_version.txt"
 $lastVersion = ""
 if (Test-Path $lastVersionFile) {
-    $lastVersion = Get-Content $lastVersionFile
+    $lastVersion = (Get-Content $lastVersionFile -Raw).Trim()
 }
 
 $apkPath = "build\app\outputs\flutter-apk\app-release.apk"
 $shouldBuild = $true
 
-if (Test-Path $apkPath) {
+if (-not $ForceBuild -and (Test-Path $apkPath)) {
     if ($lastVersion -eq $versionName) {
         Write-Host "[INFO] File Build v$versionName terdeteksi, melewati proses build..." -ForegroundColor Gray
         $shouldBuild = $false
@@ -102,30 +104,33 @@ if ($shouldBuild) {
         Write-Host "Menghapus build lama..." -ForegroundColor Gray
         Remove-Item $apkPath -Force
     }
-    
-    Write-Host "Memulai Build APK (Release v$versionName) ---" -ForegroundColor Yellow
+
+    Write-Host "Memulai Build APK (Release v$versionName)..." -ForegroundColor Yellow
     $buildArgs = @("build", "apk", "--release", "--obfuscate", "--split-debug-info=build/app/outputs/symbols")
     if (Test-Path ".env") {
         $buildArgs += "--dart-define-from-file=.env"
     }
     flutter @buildArgs
-    
+
     if ($LASTEXITCODE -eq 0) {
-        if (!(Test-Path "build\app\outputs\flutter-apk")) { New-Item -ItemType Directory -Path "build\app\outputs\flutter-apk" -Force }
+        if (!(Test-Path "build\app\outputs\flutter-apk")) {
+            New-Item -ItemType Directory -Path "build\app\outputs\flutter-apk" -Force | Out-Null
+        }
         $versionName | Out-File $lastVersionFile -NoNewline
         Write-Host "[OK] Build v$versionName selesai!" -ForegroundColor Green
     } else {
         Write-Host "[ERROR] Build APK Gagal!" -ForegroundColor Red
-        exit
+        exit 1
     }
 }
 
-# 3. Bersihkan Folder Public
-if (Test-Path "public") {
-    Remove-Item "public\AppliQ_*.bin" -ErrorAction SilentlyContinue
-    Remove-Item "public\*.apk" -ErrorAction SilentlyContinue
-    Remove-Item "public\app.bin" -ErrorAction SilentlyContinue
-}
+# 3. Bersihkan Folder Public (Jangan masukkan file apk/bin agar deploy tidak terblokir)
+Write-Host "--- Membersihkan file lama di folder public ---" -ForegroundColor Yellow
+if (!(Test-Path "public")) { New-Item -ItemType Directory -Path "public" | Out-Null }
+
+Remove-Item "public\AppliQ_*.bin" -ErrorAction SilentlyContinue
+Remove-Item "public\*.apk" -ErrorAction SilentlyContinue
+Remove-Item "public\app.bin" -ErrorAction SilentlyContinue
 
 $apkSource = "build\app\outputs\flutter-apk\app-release.apk"
 $namedApkName = "AppliQ-v$versionName-release.apk"
@@ -142,13 +147,13 @@ $indexPath = "public\index.html"
 if (Test-Path $indexPath) {
     $content = Get-Content $indexPath -Raw
     $newContent = $content
-    
-    # Ganti {{VERSION}} jika ada
+
+    # Ganti placeholder {{VERSION}} jika ada
     $newContent = $newContent -replace '\{\{VERSION\}\}', $versionName
-    
-    # Ganti link download rilis APK ke AppliQ-vX.X.X-release.apk
-    $newContent = $newContent -replace 'releases/download/v[^/]+/[^"''\s`]+\.apk', "releases/download/v$versionName/$namedApkName"
-    
+
+    # Ganti link download rilis APK (baik di tombol download maupun QR code)
+    $newContent = $newContent -replace 'releases/download/v[^/]+/[^"''\s`&]+\.apk', "releases/download/v$versionName/$namedApkName"
+
     # Ganti teks versi di button badge, button text, dan QR card footer
     $newContent = $newContent -replace '<span>v[0-9]+\.[0-9]+\.[0-9]+</span>', "<span>v$versionName</span>"
     $newContent = $newContent -replace '<span>v\{\{VERSION\}\}</span>', "<span>v$versionName</span>"
@@ -166,19 +171,28 @@ if (Test-Path $indexPath) {
     }
 }
 
-# Auto-commit jika ada file versi yang berubah akibat auto-bump
-$status = git status --porcelain pubspec.yaml lib/core/config/app_config.dart public/index.html
-if ($status) {
-    Write-Host "[GIT] Menyimpan perubahan versi ke git..." -ForegroundColor Cyan
-    git add pubspec.yaml lib/core/config/app_config.dart public/index.html
-    git commit -m "chore(release): bump version to v$versionName" 2>$null
+# 5. Auto-commit perubahan versi & Push ke GitHub (memicu deploy GitHub Pages)
+if (-not $SkipGitPush) {
+    $status = git status --porcelain pubspec.yaml lib/core/config/app_config.dart public/index.html
+    if ($status) {
+        Write-Host "[GIT] Menyimpan perubahan versi ke git..." -ForegroundColor Cyan
+        git add pubspec.yaml lib/core/config/app_config.dart public/index.html
+        git commit -m "chore(release): bump version to v$versionName" 2>$null
+    }
+
+    $currentBranch = (git rev-parse --abbrev-ref HEAD).Trim()
+    Write-Host "--- Mengunggah Commit ke GitHub (branch: $currentBranch) & Memicu GitHub Pages ---" -ForegroundColor Yellow
+    git push origin $currentBranch
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[WARN] git push gagal! Pastikan koneksi & remote branch sudah sesuai." -ForegroundColor Yellow
+    } else {
+        Write-Host "[OK] Push berhasil! GitHub Actions akan otomatis deploy folder public ke GitHub Pages." -ForegroundColor Green
+    }
+} else {
+    Write-Host "[INFO] Melewati auto-commit & git push (-SkipGitPush)." -ForegroundColor Gray
 }
 
-# 5. Sinkronisasi Git Commit ke GitHub
-Write-Host "--- Mengunggah Commit ke GitHub ---" -ForegroundColor Yellow
-git push origin main
-
-# 6. Buat GitHub Release dan Upload File APK
+# 6. Buat GitHub Release dan Upload 1 File APK Bernama Versi (3x lebih cepat)
 Write-Host "--- Membuat GitHub Release (v$versionName) ---" -ForegroundColor Yellow
 
 $ghCmd = Get-Command gh -ErrorAction SilentlyContinue
@@ -190,19 +204,14 @@ if ($ghCmd) {
     $ghPath = $null
 }
 
-$binSource = "build\app\outputs\flutter-apk\app.bin"
-if (Test-Path $apkSource) {
-    Copy-Item -Path $apkSource -Destination $binSource -Force
-}
-
-$notes = "AppliQ Release v$versionName`n- Build executed on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`n- Modern Job Application Tracker & Interview Companion"
+$notes = "Auto Deploy Release v$versionName`n- Build executed on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`n- AppliQ Modern Job Application Tracker & Interview Companion"
 
 if ($ghPath -and (Test-Path $ghPath)) {
     Write-Host "Menghapus tag lama (jika ada) via GitHub CLI..." -ForegroundColor Gray
     & $ghPath release delete "v$versionName" --cleanup-tag --yes 2>$null
 
-    Write-Host "Mengunggah paket APK ($namedApkName) ke repositori GitHub Releases..." -ForegroundColor Cyan
-    & $ghPath release create "v$versionName" $namedApkPath $binSource --title "AppliQ v$versionName" --notes $notes
+    Write-Host "Mengunggah APK ($namedApkName) ke GitHub Releases..." -ForegroundColor Cyan
+    & $ghPath release create "v$versionName" $namedApkPath --title "AppliQ v$versionName" --notes $notes
 
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[ERROR] Membuat GitHub Release Gagal!" -ForegroundColor Red
@@ -213,6 +222,6 @@ if ($ghPath -and (Test-Path $ghPath)) {
     Write-Host "[WARN] GitHub CLI tidak ditemukan. Melewati upload release." -ForegroundColor Yellow
 }
 
-Write-Host "`n[OK] Selesai! Versi AppliQ v$versionName siap." -ForegroundColor DarkGreen
-Write-Host "Link Web Landing Page  : https://myusiz3.github.io/AppliQ/" -ForegroundColor Cyan
-Write-Host "Link Download APK Rilis: https://github.com/MyusiZ3/AppliQ/releases/download/v$versionName/$namedApkName" -ForegroundColor Cyan
+Write-Host "`n[OK] Selesai! Rilis AppliQ v$versionName telah diproses." -ForegroundColor DarkGreen
+Write-Host "Link GitHub Pages     : https://myusiz3.github.io/AppliQ/" -ForegroundColor Cyan
+Write-Host "Link Download APK     : https://github.com/MyusiZ3/AppliQ/releases/download/v$versionName/$namedApkName" -ForegroundColor Cyan

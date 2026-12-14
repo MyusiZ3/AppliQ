@@ -8,6 +8,7 @@ import '../../../core/localization/app_strings.dart';
 import '../../../data/models/user_profile.dart';
 import '../../../data/repositories/job_repository.dart';
 import '../../../services/app_update_service.dart';
+import '../../../services/background_notification_service.dart';
 import '../../../services/notification_service.dart';
 import '../../../utils/language_manager.dart';
 import '../../../utils/theme_manager.dart';
@@ -94,6 +95,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       await prefs.setBool('pause_notifications', false);
       NotificationService.instance.invalidateEnabledCache();
+      await BackgroundNotificationService.schedulePeriodicCheck();
       if (mounted) {
         setState(() => _notificationsEnabled = true);
         UIHelper.showSuccessSnackBar(
@@ -107,6 +109,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await prefs.setBool('pause_notifications', true);
       NotificationService.instance.invalidateEnabledCache();
       await NotificationService.instance.cancelAll();
+      await BackgroundNotificationService.cancelPeriodicCheck();
       if (mounted) {
         setState(() => _notificationsEnabled = false);
         UIHelper.showInfoSnackBar(
@@ -818,7 +821,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             const SizedBox(height: 10),
                             ValueListenableBuilder<AppUpdateInfo?>(
                               valueListenable: AppUpdateService.updateInfoNotifier,
-                              builder: (context, updateInfo, _) {
+                              builder: (builderCtx, updateInfo, _) {
                                 final hasUpdate = updateInfo != null && updateInfo.isUpdateAvailable;
 
                                 if (hasUpdate) {

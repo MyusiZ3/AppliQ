@@ -195,6 +195,19 @@ class _UpdateLocalization {
     }
   }
 
+  static String get checkingUpdate {
+    switch (_lang) {
+      case AppLanguage.en:
+        return 'Checking for updates...';
+      case AppLanguage.ja:
+        return 'アップデートを確認中...';
+      case AppLanguage.ko:
+        return '업데이트 확인 중...';
+      case AppLanguage.id:
+        return 'Memeriksa pembaruan...';
+    }
+  }
+
   static String upToDate(String ver) {
     switch (_lang) {
       case AppLanguage.en:
@@ -389,6 +402,13 @@ class AppUpdateService {
     BuildContext context, {
     bool isManual = false,
   }) async {
+    if (isManual && context.mounted) {
+      UIHelper.showInfoSnackBar(
+        context,
+        _UpdateLocalization.checkingUpdate,
+      );
+    }
+
     final info = await fetchUpdateInfo();
 
     if (!context.mounted) return;

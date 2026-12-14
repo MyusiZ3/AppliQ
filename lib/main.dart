@@ -9,6 +9,7 @@ import 'presentation/screens/auth/login_screen.dart';
 import 'presentation/screens/main_nav.dart';
 import 'presentation/screens/onboarding_screen.dart';
 import 'presentation/widgets/appliq_loading.dart';
+import 'services/background_notification_service.dart';
 import 'services/notification_service.dart';
 import 'utils/language_manager.dart';
 import 'utils/navigator_key.dart';
@@ -39,6 +40,14 @@ void main() async {
   final JobRepository repository = SupabaseJobRepository();
 
   runApp(AppliQApp(repository: repository));
+
+  // Daftarkan background worker notifikasi setelah frame pertama dirender (pola MyDuitGweh)
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    Future(() async {
+      await BackgroundNotificationService.init();
+      await BackgroundNotificationService.schedulePeriodicCheck();
+    });
+  });
 }
 
 class AppliQApp extends StatelessWidget {

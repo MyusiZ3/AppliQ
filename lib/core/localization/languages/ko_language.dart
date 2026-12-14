@@ -579,6 +579,14 @@ class KoLanguage implements BaseLanguage {
   @override
   String get emailHrButton => '인사팀 이메일';
   @override
+  String get markAsReadButton => '읽음 표시';
+  @override
+  String get markAllAsReadButton => '모두 읽음 표시';
+  @override
+  String get markedAsReadToast => '알림을 읽음으로 표시했습니다.';
+  @override
+  String get markedAllAsReadToast => '모든 팔로업 알림을 읽음으로 표시했습니다.';
+  @override
   String get allSchedulesSafeTitle => '모든 일정이 안전하게 진행 중입니다';
   @override
   String get allSchedulesSafeDesc => '긴급한 면접이나 지연된 지원 건이 없습니다.';

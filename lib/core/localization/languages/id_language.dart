@@ -578,6 +578,14 @@ class IdLanguage implements BaseLanguage {
   @override
   String get emailHrButton => 'Email HR';
   @override
+  String get markAsReadButton => 'Tandai dibaca';
+  @override
+  String get markAllAsReadButton => 'Tandai semua dibaca';
+  @override
+  String get markedAsReadToast => 'Notifikasi ditandai sudah dibaca.';
+  @override
+  String get markedAllAsReadToast => 'Semua pengingat follow-up ditandai dibaca.';
+  @override
   String get allSchedulesSafeTitle => 'Semua Agenda Terjadwal Aman';
   @override
   String get allSchedulesSafeDesc => 'Belum ada wawancara mendesak atau lamaran tertunda.';

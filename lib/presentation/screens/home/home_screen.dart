@@ -51,6 +51,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoading = true;
   bool _isFollowUpDismissed = false;
   bool _hasReadNotifications = false;
+  Set<String> _readFollowUpIds = {};
   dynamic _loadError;
   bool _isOfflineOrCached = false;
   StreamSubscription? _dataSub;
@@ -159,7 +160,11 @@ class _HomeScreenState extends State<HomeScreen> {
         return dateA.compareTo(dateB);
       });
 
+      final readFollowUpIds =
+          await NotificationService.instance.getReadFollowUpIds();
+
       final staleApps = apps.where((app) {
+        if (readFollowUpIds.contains(app.id)) return false;
         if (app.status != ApplicationStatus.applied &&
             app.status != ApplicationStatus.noResponse) {
           return false;
@@ -185,6 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _userProfile = results[0] as UserProfile?;
           _applications = apps;
           _upcomingSchedules = upcoming;
+          _readFollowUpIds = readFollowUpIds;
           _hasReadNotifications = !hasUnreadAlert;
           _isLoading = false;
           _loadError = null;
@@ -233,9 +239,10 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }
 
-        // 2. Jadwalkan pengingat follow-up untuk lamaran yang masih aktif
+        // 2. Jadwalkan pengingat follow-up untuk lamaran yang masih aktif & belum di-mark as read
         for (var app in apps) {
-          if (app.status == ApplicationStatus.applied) {
+          if (app.status == ApplicationStatus.applied &&
+              !_readFollowUpIds.contains(app.id)) {
             final targetFollowUp = app.appliedDate.add(const Duration(days: 7, hours: 9));
             if (targetFollowUp.isAfter(DateTime.now())) {
               NotificationService.instance.scheduleFollowUpReminder(
@@ -243,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 company: app.companyName,
                 position: app.positionTitle,
                 targetDate: targetFollowUp,
+                applicationId: app.id,
               );
             }
           }
@@ -321,6 +329,7 @@ class _HomeScreenState extends State<HomeScreen> {
         .length;
 
     final staleApplications = _applications.where((app) {
+      if (_readFollowUpIds.contains(app.id)) return false;
       if (app.status != ApplicationStatus.applied &&
           app.status != ApplicationStatus.noResponse) {
         return false;
@@ -880,7 +889,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     GestureDetector(
-                      onTap: () => setState(() => _isFollowUpDismissed = true),
+                      onTap: () async {
+                        HapticFeedback.lightImpact();
+                        final ids = staleApps.map((a) => a.id).toList();
+                        await NotificationService.instance
+                            .markAllFollowUpsAsRead(ids);
+                        if (mounted) {
+                          setState(() {
+                            _readFollowUpIds = {..._readFollowUpIds, ...ids};
+                            _isFollowUpDismissed = true;
+                          });
+                          UIHelper.showSuccessSnackBar(
+                            context,
+                            AppStrings.markedAllAsReadToast,
+                          );
+                        }
+                      },
                       child: Icon(
                         CupertinoIcons.xmark,
                         size: 14,
@@ -905,35 +929,84 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                GestureDetector(
-                  onTap: () {
-                    HrTemplatesSheet.show(
-                      context,
-                      defaultCompanyName: staleApps.first.companyName,
-                      defaultPosition: staleApps.first.positionTitle,
-                    );
-                  },
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        AppStrings.sendFollowUpEmail,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color:
-                              isDark ? Colors.white : const Color(0xFF18181B),
-                          decoration: TextDecoration.underline,
-                        ),
+                Row(
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        HrTemplatesSheet.show(
+                          context,
+                          defaultCompanyName: staleApps.first.companyName,
+                          defaultPosition: staleApps.first.positionTitle,
+                        );
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            AppStrings.sendFollowUpEmail,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF18181B),
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            CupertinoIcons.arrow_up_right,
+                            size: 11,
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF18181B),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        CupertinoIcons.arrow_up_right,
-                        size: 11,
-                        color: isDark ? Colors.white : const Color(0xFF18181B),
+                    ),
+                    const SizedBox(width: 14),
+                    GestureDetector(
+                      onTap: () async {
+                        HapticFeedback.lightImpact();
+                        final ids = staleApps.map((a) => a.id).toList();
+                        await NotificationService.instance
+                            .markAllFollowUpsAsRead(ids);
+                        if (mounted) {
+                          setState(() {
+                            _readFollowUpIds = {..._readFollowUpIds, ...ids};
+                            _isFollowUpDismissed = true;
+                          });
+                          UIHelper.showSuccessSnackBar(
+                            context,
+                            AppStrings.markedAllAsReadToast,
+                          );
+                        }
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.checkmark_alt_circle,
+                            size: 13,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            AppStrings.markAsReadButton,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark
+                                  ? AppColors.textSecondaryDark
+                                  : AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1048,6 +1121,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     context,
                     upcomingSchedules: _upcomingSchedules,
                     staleApplications: staleApplications,
+                    onMarkAsRead: (appId) {
+                      if (mounted) {
+                        setState(() {
+                          _readFollowUpIds = {..._readFollowUpIds, appId};
+                        });
+                      }
+                    },
+                    onMarkAllAsRead: (ids) {
+                      if (mounted) {
+                        setState(() {
+                          _readFollowUpIds = {..._readFollowUpIds, ...ids};
+                          _isFollowUpDismissed = true;
+                        });
+                      }
+                    },
                   );
                 }
               },

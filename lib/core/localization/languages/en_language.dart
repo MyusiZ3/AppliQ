@@ -578,6 +578,14 @@ class EnLanguage implements BaseLanguage {
   @override
   String get emailHrButton => 'Email HR';
   @override
+  String get markAsReadButton => 'Mark as read';
+  @override
+  String get markAllAsReadButton => 'Mark all as read';
+  @override
+  String get markedAsReadToast => 'Notification marked as read.';
+  @override
+  String get markedAllAsReadToast => 'All follow-up reminders marked as read.';
+  @override
   String get allSchedulesSafeTitle => 'All Schedules on Track';
   @override
   String get allSchedulesSafeDesc => 'No urgent interviews or pending follow-ups.';

@@ -329,6 +329,10 @@ class AppStrings {
   static String get followUpNeededSection => current.followUpNeededSection;
   static String appliedDaysAgo(int days) => current.appliedDaysAgo(days);
   static String get emailHrButton => current.emailHrButton;
+  static String get markAsReadButton => current.markAsReadButton;
+  static String get markAllAsReadButton => current.markAllAsReadButton;
+  static String get markedAsReadToast => current.markedAsReadToast;
+  static String get markedAllAsReadToast => current.markedAllAsReadToast;
   static String get allSchedulesSafeTitle => current.allSchedulesSafeTitle;
   static String get allSchedulesSafeDesc => current.allSchedulesSafeDesc;
 

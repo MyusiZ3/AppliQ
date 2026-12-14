@@ -301,6 +301,10 @@ abstract class BaseLanguage {
   String get followUpNeededSection;
   String appliedDaysAgo(int days);
   String get emailHrButton;
+  String get markAsReadButton;
+  String get markAllAsReadButton;
+  String get markedAsReadToast;
+  String get markedAllAsReadToast;
   String get allSchedulesSafeTitle;
   String get allSchedulesSafeDesc;
 

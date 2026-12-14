@@ -579,6 +579,14 @@ class JaLanguage implements BaseLanguage {
   @override
   String get emailHrButton => '担当者に連絡';
   @override
+  String get markAsReadButton => '既読にする';
+  @override
+  String get markAllAsReadButton => 'すべて既読';
+  @override
+  String get markedAsReadToast => '通知を既読にしました。';
+  @override
+  String get markedAllAsReadToast => 'すべてのフォローアップ通知を既読にしました。';
+  @override
   String get allSchedulesSafeTitle => 'すべての予定は順調です';
   @override
   String get allSchedulesSafeDesc => '緊急の面接や未対応のフォローアップはありません。';

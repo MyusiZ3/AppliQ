@@ -1,3 +1,6 @@
+import '../../../services/company_logo_service.dart';
+import '../../widgets/company_editor.dart';
+import '../../../services/background_notification_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -44,7 +47,8 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  bool _syncingReminders = false;
   UserProfile? _userProfile;
   List<JobApplication> _applications = [];
   List<Map<String, dynamic>> _upcomingSchedules = [];
@@ -60,44 +64,48 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadDashboardData();
-    _checkInitialNotificationPermission();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_prepareReminders(firstFrame: true));
+    });
     _dataSub = widget.repository.dataChanges.listen((_) {
       if (mounted) _loadDashboardData(isSilent: true);
     });
   }
 
-  void _checkInitialNotificationPermission() {
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final prefs = await SharedPreferences.getInstance();
-      final hasAsked =
-          prefs.getBool('has_requested_notification_permission') ?? false;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Returning from OS settings can grant notifications without rebuilding Home.
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_prepareReminders());
+    }
+  }
 
-      if (!hasAsked) {
-        await prefs.setBool('has_requested_notification_permission', true);
-        final hasPerm = await NotificationService.instance.hasPermission();
-        if (!hasPerm) {
-          final granted =
-              await NotificationService.instance.requestPermissions();
-          if (granted) {
-            await prefs.setBool('pause_notifications', false);
-            NotificationService.instance.invalidateEnabledCache();
-          } else {
-            await prefs.setBool('pause_notifications', true);
-            NotificationService.instance.invalidateEnabledCache();
-          }
-        }
-      } else {
-        final hasPerm = await NotificationService.instance.hasPermission();
-        if (!hasPerm) {
-          await prefs.setBool('pause_notifications', true);
-          NotificationService.instance.invalidateEnabledCache();
+  Future<void> _prepareReminders({bool firstFrame = false}) async {
+    if (_syncingReminders) return;
+    _syncingReminders = true;
+    try {
+      final service = NotificationService.instance;
+      if (!await service.isEnabled()) return;
+      final prefs = await SharedPreferences.getInstance();
+      const askedKey = 'has_requested_notification_permission';
+      if (firstFrame && mounted && !(prefs.getBool(askedKey) ?? false)) {
+        await prefs.setBool(askedKey, true);
+        if (!await service.hasPermission() && mounted) {
+          await service.requestPermissions();
         }
       }
-    });
+      if (!mounted || !await service.hasPermission()) return;
+      await BackgroundNotificationService.schedulePeriodicCheck();
+      if (mounted) await BackgroundNotificationService.sync(repair: true);
+    } finally {
+      _syncingReminders = false;
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _dataSub?.cancel();
     super.dispose();
   }
@@ -131,6 +139,10 @@ class _HomeScreenState extends State<HomeScreen> {
         SharedPreferences.getInstance(),
       ]);
 
+      final profile=results[0] as UserProfile?;
+      if(profile!=null && (_userProfile==null || forceRefresh)){
+        unawaited(CompanyLogoService.refresh(profile));
+      }
       final apps = (results[1] as List<JobApplication>?) ?? [];
       final allLogs = (results[2] as List<ApplicationLog>?) ?? [];
       final prefs = results[3] as SharedPreferences;
@@ -144,7 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
             log.scheduledAt!.isAfter(now.subtract(const Duration(hours: 3)))) {
           final app = appMap[log.applicationId];
           if (app != null &&
-              (app.status == ApplicationStatus.interview ||
+              (app.status == ApplicationStatus.interview || app.status == ApplicationStatus.offering ||
                   app.status == ApplicationStatus.applied)) {
             upcoming.add({
               'app': app,
@@ -197,8 +209,6 @@ class _HomeScreenState extends State<HomeScreen> {
           _isOfflineOrCached = false;
         });
 
-        // Jalankan penjadwalan alarm notifikasi di background agar UI langsung tampil instan
-        _scheduleBackgroundReminders(apps, upcoming, staleApps);
       }
     } catch (e) {
       if (mounted) {
@@ -212,56 +222,6 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     }
-  }
-
-  void _scheduleBackgroundReminders(
-    List<JobApplication> apps,
-    List<Map<String, dynamic>> upcoming,
-    List<JobApplication> staleApps,
-  ) {
-    Future.microtask(() async {
-      try {
-        if (!await NotificationService.instance.isEnabled()) return;
-
-        // 1. Jadwalkan pengingat push notification agenda mendatang
-        for (var item in upcoming) {
-          final app = item['app'] as JobApplication;
-          final log = item['log'] as ApplicationLog;
-          if (log.scheduledAt != null && log.scheduledAt!.isAfter(DateTime.now())) {
-            NotificationService.instance.scheduleInterviewReminder(
-              id: log.id.hashCode,
-              company: app.companyName,
-              position: app.positionTitle,
-              stageName: log.stageName,
-              scheduledAt: log.scheduledAt!,
-              remindMinutesBefore: 60,
-            );
-          }
-        }
-
-        // 2. Jadwalkan pengingat follow-up untuk lamaran yang masih aktif & belum di-mark as read
-        for (var app in apps) {
-          if (app.status == ApplicationStatus.applied &&
-              !_readFollowUpIds.contains(app.id)) {
-            final targetFollowUp = app.appliedDate.add(const Duration(days: 7, hours: 9));
-            if (targetFollowUp.isAfter(DateTime.now())) {
-              NotificationService.instance.scheduleFollowUpReminder(
-                id: ('followup_${app.id}').hashCode,
-                company: app.companyName,
-                position: app.positionTitle,
-                targetDate: targetFollowUp,
-                applicationId: app.id,
-              );
-            }
-          }
-        }
-
-        // 3. Notifikasi berkala harian jika ada lamaran butuh follow-up
-        if (staleApps.isNotEmpty) {
-          NotificationService.instance.checkAndShowFollowUpNotification(staleApps);
-        }
-      } catch (_) {}
-    });
   }
 
   void _openProfile() {
@@ -552,7 +512,7 @@ class _HomeScreenState extends State<HomeScreen> {
             : AppColors.textOnPastel)
         : Colors.white;
 
-    return GestureDetector(
+    return Expanded(child:GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Column(
@@ -575,7 +535,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            label,
+            label, textAlign:TextAlign.center, maxLines:2,overflow:TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -585,7 +545,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 
   Widget _buildUpcomingScheduleCard(Map<String, dynamic> item, bool isDark) {
@@ -602,9 +562,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     String timeLabel;
     if (isToday) {
-      timeLabel = isEn ? 'Today, $timeStr' : 'Hari ini, $timeStr WIB';
+      timeLabel = isEn ? 'Today, $timeStr' : 'Hari ini, $timeStr';
     } else if (isTomorrow) {
-      timeLabel = isEn ? 'Tomorrow, $timeStr' : 'Besok, $timeStr WIB';
+      timeLabel = isEn ? 'Tomorrow, $timeStr' : 'Besok, $timeStr';
     } else {
       final days = isEn
           ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -659,8 +619,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment:WrapCrossAlignment.center,runSpacing:8,spacing:6,
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -719,11 +678,9 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment:WrapCrossAlignment.center,runSpacing:8,spacing:6,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(runSpacing:6,
                 children: [
                   if (log.meetingLink != null && log.meetingLink!.isNotEmpty) ...[
                     GestureDetector(
@@ -816,7 +773,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       )
                       .then((_) => _loadDashboardData(isSilent: true));
                 },
-                child: Row(
+                child: Row(mainAxisSize:MainAxisSize.min,
                   children: [
                     Text(
                       AppStrings.viewDetails,
@@ -878,7 +835,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
+                    Expanded(child: Text(
                       '${AppStrings.followUpNeeded} ($count)',
                       style: TextStyle(
                         fontSize: 13.5,
@@ -887,13 +844,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? AppColors.textPrimaryDark
                             : AppColors.textPrimary,
                       ),
-                    ),
+                    )),
                     GestureDetector(
                       onTap: () async {
                         HapticFeedback.lightImpact();
                         final ids = staleApps.map((a) => a.id).toList();
                         await NotificationService.instance
                             .markAllFollowUpsAsRead(ids);
+    await BackgroundNotificationService.sync();
                         if (mounted) {
                           setState(() {
                             _readFollowUpIds = {..._readFollowUpIds, ...ids};
@@ -929,7 +887,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(runSpacing:8,spacing:12,
                   children: [
                     GestureDetector(
                       onTap: () {
@@ -942,7 +900,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
+                          Flexible(child:Text(
                             AppStrings.sendFollowUpEmail,
                             style: TextStyle(
                               fontSize: 12,
@@ -952,7 +910,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   : const Color(0xFF18181B),
                               decoration: TextDecoration.underline,
                             ),
-                          ),
+                          )),
                           const SizedBox(width: 4),
                           Icon(
                             CupertinoIcons.arrow_up_right,
@@ -964,13 +922,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 14),
                     GestureDetector(
                       onTap: () async {
                         HapticFeedback.lightImpact();
                         final ids = staleApps.map((a) => a.id).toList();
                         await NotificationService.instance
                             .markAllFollowUpsAsRead(ids);
+    await BackgroundNotificationService.sync();
                         if (mounted) {
                           setState(() {
                             _readFollowUpIds = {..._readFollowUpIds, ...ids};
@@ -993,7 +951,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 : AppColors.textSecondary,
                           ),
                           const SizedBox(width: 4),
-                          Text(
+                          Flexible(child:Text(
                             AppStrings.markAsReadButton,
                             style: TextStyle(
                               fontSize: 12,
@@ -1002,7 +960,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ? AppColors.textSecondaryDark
                                   : AppColors.textSecondary,
                             ),
-                          ),
+                          )),
                         ],
                       ),
                     ),
@@ -1092,6 +1050,7 @@ class _HomeScreenState extends State<HomeScreen> {
           clipBehavior: Clip.none,
           children: [
             IconButton(
+              tooltip: AppStrings.notificationCenterTitle,
               icon: const Icon(CupertinoIcons.bell, size: 22),
               color: isDark ? Colors.white : const Color(0xFF18181B),
               onPressed: () async {
@@ -1119,6 +1078,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (mounted) {
                   NotificationSheet.show(
                     context,
+                    onOpen: (app) => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => ApplicationDetailScreen(applicationId:app.id,repository:widget.repository))),
                     upcomingSchedules: _upcomingSchedules,
                     staleApplications: staleApplications,
                     onMarkAsRead: (appId) {
@@ -1181,7 +1142,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
+              Expanded(child: Text(
                 AppStrings.applicationSummary,
                 style: const TextStyle(
                   color: Colors.white,
@@ -1189,7 +1150,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.2,
                 ),
-              ),
+              )),
               GestureDetector(
                 onTap: () => widget.onNavigateToTab?.call(3),
                 child: Container(
@@ -1326,7 +1287,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
+        Expanded(child: Text(
           title,
           style: TextStyle(
             fontSize: 18,
@@ -1334,7 +1295,7 @@ class _HomeScreenState extends State<HomeScreen> {
             letterSpacing: -0.4,
             color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimary,
           ),
-        ),
+        )),
         GestureDetector(
           onTap: onAction,
           child: Text(
@@ -1419,7 +1380,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return SizedBox(
-      height: 156,
+      height: 178 + (MediaQuery.textScalerOf(context).scale(12)-12).clamp(0,12)*6,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
@@ -1434,8 +1395,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildApplicationCard(JobApplication app, bool isDark) {
-    final companyInitial =
-        app.companyName.isNotEmpty ? app.companyName[0].toUpperCase() : 'J';
 
     return RepaintBoundary(
       child: Container(
@@ -1480,28 +1439,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   // Top Row: Logo, Title & Favorite IconButton
                   Row(
                     children: [
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF27272A)
-                              : const Color(0xFFF4F4F5),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Center(
-                          child: Text(
-                            companyInitial,
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              color:
-                                  isDark ? Colors.white : const Color(0xFF18181B),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
+                      CompanyAvatar(app,size:38),
+              const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1659,11 +1598,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
 
   Widget _buildCompaniesList(bool isDark) {
-    final Map<String, List<JobApplication>> companyApps = {};
-    for (var app in _applications) {
-      companyApps.putIfAbsent(app.companyName, () => []).add(app);
-    }
-
+    final companyApps=groupCompanies(_applications);
     if (companyApps.isEmpty) {
       return NotchedCard(
         padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
@@ -1679,7 +1614,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    final topCompanies = companyApps.entries.take(5).toList();
+    final topCompanies = companyApps.take(5).toList();
 
     return NotchedCard(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1687,7 +1622,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           for (int i = 0; i < topCompanies.length; i++) ...[
             _buildCompanyTile(
-                topCompanies[i].key, topCompanies[i].value, isDark),
+                topCompanies[i].first.companyName, topCompanies[i], isDark),
             if (i < topCompanies.length - 1)
               Divider(
                 height: 1,
@@ -1703,8 +1638,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildCompanyTile(
       String companyName, List<JobApplication> apps, bool isDark) {
-    final companyInitial =
-        companyName.isNotEmpty ? companyName[0].toUpperCase() : 'C';
     final latestRole = apps.first.positionTitle;
 
     return Material(
@@ -1717,32 +1650,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             children: [
               // Company Avatar
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF27272A)
-                      : const Color(0xFFF4F4F5),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isDark
-                        ? const Color(0x26FFFFFF)
-                        : const Color(0x14000000),
-                    width: 0.8,
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    companyInitial,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.white : const Color(0xFF18181B),
-                    ),
-                  ),
-                ),
-              ),
+              CompanyAvatar(apps.first,size:44),
               const SizedBox(width: 12),
               // Company Details
               Expanded(
@@ -1818,8 +1726,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isMono = ThemeManager.isMonochrome;
     final isEn = LanguageManager.isEnglish;
-    final companyInitial =
-        companyName.isNotEmpty ? companyName[0].toUpperCase() : 'C';
 
     showModalBottomSheet(
       context: context,
@@ -1872,34 +1778,8 @@ class _HomeScreenState extends State<HomeScreen> {
               // Company Header
               Row(
                 children: [
-                  Container(
-                    width: 50,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF27272A)
-                          : const Color(0xFFF4F4F5),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isDark
-                            ? const Color(0x26FFFFFF)
-                            : const Color(0x14000000),
-                        width: 0.8,
-                      ),
-                    ),
-                    child: Center(
-                      child: Text(
-                        companyInitial,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color:
-                              isDark ? Colors.white : const Color(0xFF18181B),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
+                  CompanyAvatar(apps.first,size:50),
+              const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1932,6 +1812,14 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ],
                     ),
+                  ),
+                  IconButton(
+                    tooltip:AppStrings.edit,
+                    icon:const Icon(CupertinoIcons.pencil_circle,size:26),
+                    onPressed:(){
+                      Navigator.of(ctx).pop();
+                      CompanyEditor.show(context,widget.repository,apps);
+                    },
                   ),
                   GestureDetector(
                     onTap: () => Navigator.of(ctx).pop(),
@@ -2125,7 +2013,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 14),
 
               // Button to add another role at this company
-              OutlinedButton.icon(
+              OutlinedButton(
                 onPressed: () {
                   Navigator.of(ctx).pop();
                   Navigator.of(context)
@@ -2139,16 +2027,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       )
                       .then((_) => _loadDashboardData());
                 },
-                icon: const Icon(CupertinoIcons.plus, size: 15),
-                label: Text(
-                  isEn
-                      ? 'Add Another Role at $companyName'
-                      : 'Tambah Posisi Lain di $companyName',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
                 style: OutlinedButton.styleFrom(
                   side: BorderSide(color: borderColor, width: 0.8),
                   foregroundColor:
@@ -2158,6 +2036,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
+                child: Text(
+                  isEn
+                      ? 'Add another role'
+                      : 'Tambah posisi lain',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+
               ),
             ],
           ),

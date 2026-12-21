@@ -558,7 +558,7 @@ class IdLanguage implements BaseLanguage {
   @override
   String get notificationCenterTitle => 'Pusat Notifikasi';
   @override
-  String get noUrgentReminders => 'Tidak ada pengingat mendesak';
+  String get noUrgentReminders => 'Tidak ada tindak lanjut';
   @override
   String activeRemindersCount(int count) => '$count pengingat aktif';
   @override
@@ -570,13 +570,13 @@ class IdLanguage implements BaseLanguage {
   @override
   String get testNotificationSentToast => 'Notifikasi uji coba berhasil dikirim ke perangkat!';
   @override
-  String get interviewAgendaSection => 'AGENDA INTERVIEW & TES';
+  String get interviewAgendaSection => 'Agenda';
   @override
-  String get followUpNeededSection => 'PERLU FOLLOW-UP (> 7 HARI)';
+  String get followUpNeededSection => 'Tindak lanjut';
   @override
   String appliedDaysAgo(int days) => 'Dilamar $days hari lalu';
   @override
-  String get emailHrButton => 'Email HR';
+  String get emailHrButton => 'Kontak HR';
   @override
   String get markAsReadButton => 'Tandai dibaca';
   @override
@@ -586,9 +586,9 @@ class IdLanguage implements BaseLanguage {
   @override
   String get markedAllAsReadToast => 'Semua pengingat follow-up ditandai dibaca.';
   @override
-  String get allSchedulesSafeTitle => 'Semua Agenda Terjadwal Aman';
+  String get allSchedulesSafeTitle => 'Semua sudah beres';
   @override
-  String get allSchedulesSafeDesc => 'Belum ada wawancara mendesak atau lamaran tertunda.';
+  String get allSchedulesSafeDesc => 'Jadwal wawancara, tes, dan pengingat tindak lanjut akan muncul di sini.';
 
   // HR Templates Sheet
   @override

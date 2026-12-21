@@ -1,20 +1,22 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import '../../core/constants/app_colors.dart';
 import '../../core/localization/app_strings.dart';
 import '../../data/models/job_application.dart';
 import '../../data/models/application_log.dart';
 import '../../services/notification_service.dart';
+import '../../services/background_notification_service.dart';
 import '../../utils/language_manager.dart';
-import '../../utils/theme_manager.dart';
 import '../../utils/ui_helper.dart';
-import '../widgets/hr_templates_sheet.dart';
+import 'company_editor.dart';
+import 'hr_templates_sheet.dart';
 
 class NotificationSheet extends StatefulWidget {
   final List<Map<String, dynamic>> upcomingSchedules;
   final List<JobApplication> staleApplications;
+  final ValueChanged<JobApplication>? onOpen;
   final ValueChanged<String>? onMarkAsRead;
   final ValueChanged<List<String>>? onMarkAllAsRead;
 
@@ -22,6 +24,7 @@ class NotificationSheet extends StatefulWidget {
     super.key,
     required this.upcomingSchedules,
     required this.staleApplications,
+    this.onOpen,
     this.onMarkAsRead,
     this.onMarkAllAsRead,
   });
@@ -30,20 +33,26 @@ class NotificationSheet extends StatefulWidget {
     BuildContext context, {
     required List<Map<String, dynamic>> upcomingSchedules,
     required List<JobApplication> staleApplications,
+    ValueChanged<JobApplication>? onOpen,
     ValueChanged<String>? onMarkAsRead,
     ValueChanged<List<String>>? onMarkAllAsRead,
   }) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => NotificationSheet(
-        upcomingSchedules: upcomingSchedules,
-        staleApplications: staleApplications,
-        onMarkAsRead: onMarkAsRead,
-        onMarkAllAsRead: onMarkAllAsRead,
+    Navigator.of(context)
+        .push<JobApplication>(
+      CupertinoPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => NotificationSheet(
+          upcomingSchedules: upcomingSchedules,
+          staleApplications: staleApplications,
+          onOpen: onOpen,
+          onMarkAsRead: onMarkAsRead,
+          onMarkAllAsRead: onMarkAllAsRead,
+        ),
       ),
-    );
+    )
+        .then((app) {
+      if (context.mounted && app != null) onOpen?.call(app);
+    });
   }
 
   @override
@@ -51,466 +60,367 @@ class NotificationSheet extends StatefulWidget {
 }
 
 class _NotificationSheetState extends State<NotificationSheet> {
-  late List<JobApplication> _staleApps;
+  late final List<JobApplication> _followUps;
+  late bool _showFollowUps;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _staleApps = List<JobApplication>.from(widget.staleApplications);
+    _followUps = [...widget.staleApplications]
+      ..sort((a, b) => a.appliedDate.compareTo(b.appliedDate));
+    _showFollowUps = widget.upcomingSchedules.isEmpty && _followUps.isNotEmpty;
   }
 
-  Future<void> _handleMarkAsRead(JobApplication app) async {
-    HapticFeedback.lightImpact();
-    await NotificationService.instance.markFollowUpAsRead(app.id);
-    if (!mounted) return;
-    setState(() {
-      _staleApps.removeWhere((item) => item.id == app.id);
-    });
-    widget.onMarkAsRead?.call(app.id);
-    UIHelper.showSuccessSnackBar(context, AppStrings.markedAsReadToast);
-  }
-
-  Future<void> _handleMarkAllAsRead() async {
-    if (_staleApps.isEmpty) return;
-    HapticFeedback.mediumImpact();
-    final ids = _staleApps.map((a) => a.id).toList();
-    await NotificationService.instance.markAllFollowUpsAsRead(ids);
-    if (!mounted) return;
-    setState(() {
-      _staleApps.clear();
-    });
-    widget.onMarkAllAsRead?.call(ids);
-    UIHelper.showSuccessSnackBar(context, AppStrings.markedAllAsReadToast);
+  Future<void> _markRead([JobApplication? app]) async {
+    if (_saving || _followUps.isEmpty) return;
+    setState(() => _saving = true);
+    HapticFeedback.selectionClick();
+    final ids =
+        app == null ? _followUps.map((item) => item.id).toList() : [app.id];
+    final markAll = widget.onMarkAllAsRead;
+    final markOne = widget.onMarkAsRead;
+    try {
+      if (app == null) {
+        await NotificationService.instance.markAllFollowUpsAsRead(ids);
+        markAll?.call(ids);
+      } else {
+        await NotificationService.instance.markFollowUpAsRead(app.id);
+        markOne?.call(app.id);
+      }
+      unawaited(BackgroundNotificationService.sync());
+      if (!mounted) return;
+      setState(() {
+        _followUps.removeWhere((item) => ids.contains(item.id));
+        if (_followUps.isEmpty) _showFollowUps = false;
+      });
+      UIHelper.showSuccessSnackBar(
+          context,
+          app == null
+              ? AppStrings.markedAllAsReadToast
+              : AppStrings.markedAsReadToast);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isMono = ThemeManager.isMonochrome;
-    final isId = LanguageManager.isIndonesian;
-    final bottomInset = MediaQuery.of(context).padding.bottom;
-    final totalAlerts = widget.upcomingSchedules.length + _staleApps.length;
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final ink = theme.colorScheme.onSurface;
+    final muted = theme.brightness == Brightness.dark
+        ? const Color(0xFFA1A1AA)
+        : const Color(0xFF52525B);
+    final subtle = theme.brightness == Brightness.dark
+        ? const Color(0xFF303034)
+        : const Color(0xFFF1F1F3);
+    final agenda = widget.upcomingSchedules;
+    final empty = agenda.isEmpty && _followUps.isEmpty;
+    final count = _showFollowUps ? _followUps.length : agenda.length;
 
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.85,
-      ),
-      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
-      decoration: BoxDecoration(
-        color: AppColors.getSurface(isDark: isDark, isMonochrome: isMono),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Drag Handle
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 14),
-              width: 38,
-              height: 4.5,
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white24 : Colors.black12,
-                borderRadius: BorderRadius.circular(3),
+    Widget segment(String title, int total, bool selected) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Text('$title ($total)',
+              textAlign: TextAlign.center,
+              style: text.titleMedium?.copyWith(
+                  fontSize: 13,
+                  letterSpacing: -.15,
+                  color: selected ? ink : muted,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+        );
+
+    return Scaffold(
+      backgroundColor: theme.colorScheme.surface,
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        backgroundColor: theme.colorScheme.surface,
+        title: Text(AppStrings.notificationCenterTitle),
+        actions: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 8),
+            child: IconButton(
+              tooltip: AppStrings.close,
+              onPressed: () => Navigator.of(context).pop(),
+              icon: CircleAvatar(
+                radius: 15,
+                backgroundColor: subtle,
+                child: Icon(CupertinoIcons.xmark, size: 14, color: ink),
               ),
-            ),
-          ),
-
-          // Header Title & Badge
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: isMono
-                          ? (isDark
-                              ? const Color(0xFF27272A)
-                              : const Color(0xFFF4F4F5))
-                          : AppColors.pastelSky.withValues(alpha: 0.18),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      CupertinoIcons.bell_fill,
-                      size: 18,
-                      color: isMono
-                          ? (isDark ? Colors.white : const Color(0xFF18181B))
-                          : AppColors.pastelSky,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        AppStrings.notificationCenterTitle,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: isDark
-                              ? AppColors.textPrimaryDark
-                              : AppColors.textPrimary,
-                          letterSpacing: -0.4,
-                        ),
-                      ),
-                      Text(
-                        totalAlerts == 0
-                            ? AppStrings.noUrgentReminders
-                            : AppStrings.activeRemindersCount(totalAlerts),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark
-                              ? AppColors.textSecondaryDark
-                              : AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              GestureDetector(
-                onTap: () => Navigator.of(context).pop(),
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF27272A)
-                        : const Color(0xFFF4F4F5),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    CupertinoIcons.xmark,
-                    size: 14,
-                    color: isDark ? AppColors.textHintDark : AppColors.textHint,
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 16),
-
-          // Scrollable List of Active Reminders
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              physics: const BouncingScrollPhysics(),
-              children: [
-                // Upcoming Interview Schedules
-                if (widget.upcomingSchedules.isNotEmpty) ...[
-                  Text(
-                    AppStrings.interviewAgendaSection,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.5,
-                      color: isDark
-                          ? AppColors.textSecondaryDark
-                          : AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...widget.upcomingSchedules.map((item) {
-                    final app = item['app'] as JobApplication;
-                    final log = item['log'] as ApplicationLog;
-                    final date = log.scheduledAt!;
-                    final timeStr = DateFormat('dd MMM, HH:mm').format(date);
-                    final formattedTime = isId ? '$timeStr WIB' : timeStr;
-
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xFF27272A)
-                            : const Color(0xFFF4F4F5),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isDark
-                              ? const Color(0xFF3F3F46)
-                              : const Color(0xFFE4E4E7),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2563EB)
-                                  .withValues(alpha: 0.12),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              CupertinoIcons.calendar,
-                              size: 18,
-                              color: Color(0xFF2563EB),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${app.companyName} • ${log.stageName}',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? AppColors.textPrimaryDark
-                                        : AppColors.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${AppStrings.scheduleDateLabel}: $formattedTime',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF2563EB),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                  const SizedBox(height: 16),
-                ],
-
-                // Follow-up Alerts (> 7 Days)
-                if (_staleApps.isNotEmpty) ...[
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          AppStrings.followUpNeededSection,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
-                            color: isDark
-                                ? AppColors.textSecondaryDark
-                                : AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: _handleMarkAllAsRead,
-                        behavior: HitTestBehavior.opaque,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 4, vertical: 2),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                CupertinoIcons.checkmark_alt_circle,
-                                size: 13,
-                                color: isDark
-                                    ? Colors.white70
-                                    : const Color(0xFF18181B),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                AppStrings.markAllAsReadButton,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : const Color(0xFF18181B),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ..._staleApps.map((app) {
-                    final days =
-                        DateTime.now().difference(app.appliedDate).inDays;
-
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xFF27272A)
-                            : const Color(0xFFF4F4F5),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isDark
-                              ? const Color(0xFF3F3F46)
-                              : const Color(0xFFE4E4E7),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFD97706)
-                                  .withValues(alpha: 0.12),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              CupertinoIcons.clock_fill,
-                              size: 18,
-                              color: Color(0xFFD97706),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  app.companyName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? AppColors.textPrimaryDark
-                                        : AppColors.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${app.positionTitle} • ${AppStrings.appliedDaysAgo(days)}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: isDark
-                                        ? AppColors.textSecondaryDark
-                                        : AppColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          // Mark as Read Icon Button
-                          Tooltip(
-                            message: AppStrings.markAsReadButton,
-                            child: GestureDetector(
-                              onTap: () => _handleMarkAsRead(app),
-                              child: Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: isDark
-                                      ? Colors.white.withValues(alpha: 0.08)
-                                      : Colors.black.withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Icon(
-                                  CupertinoIcons.checkmark_alt,
-                                  size: 16,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : const Color(0xFF18181B),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          GestureDetector(
-                            onTap: () {
-                              Navigator.of(context).pop();
-                              HrTemplatesSheet.show(
-                                context,
-                                defaultCompanyName: app.companyName,
-                                defaultPosition: app.positionTitle,
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.white
-                                    : const Color(0xFF18181B),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                AppStrings.emailHrButton,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark
-                                      ? const Color(0xFF18181B)
-                                      : Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-
-                if (totalAlerts == 0)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          Icon(
-                            CupertinoIcons.checkmark_circle_fill,
-                            size: 40,
-                            color: const Color(0xFF059669)
-                                .withValues(alpha: 0.8),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            AppStrings.allSchedulesSafeTitle,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: isDark
-                                  ? AppColors.textPrimaryDark
-                                  : AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            AppStrings.allSchedulesSafeDesc,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isDark
-                                  ? AppColors.textSecondaryDark
-                                  : AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
             ),
           ),
         ],
       ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            if (!empty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: CupertinoSlidingSegmentedControl<bool>(
+                    backgroundColor: subtle,
+                    thumbColor: theme.brightness == Brightness.dark
+                        ? const Color(0xFF52525B)
+                        : Colors.white,
+                    groupValue: _showFollowUps,
+                    onValueChanged: (value) {
+                      if (value == null || value == _showFollowUps) return;
+                      HapticFeedback.selectionClick();
+                      setState(() => _showFollowUps = value);
+                    },
+                    children: {
+                      false: segment(AppStrings.interviewAgendaSection,
+                          agenda.length, !_showFollowUps),
+                      true: segment(AppStrings.followUpNeededSection,
+                          _followUps.length, _showFollowUps),
+                    },
+                  ),
+                ),
+              ),
+            Expanded(
+              child: count == 0
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              empty
+                                  ? CupertinoIcons.checkmark_seal
+                                  : _showFollowUps
+                                      ? CupertinoIcons.envelope
+                                      : CupertinoIcons.calendar,
+                              size: 30,
+                              color: muted,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              empty
+                                  ? AppStrings.allSchedulesSafeTitle
+                                  : _showFollowUps
+                                      ? AppStrings.noUrgentReminders
+                                      : AppStrings.noUpcomingScheduleTitle,
+                              textAlign: TextAlign.center,
+                              style: text.titleMedium,
+                            ),
+                            if (empty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                AppStrings.allSchedulesSafeDesc,
+                                textAlign: TextAlign.center,
+                                style: text.bodyMedium?.copyWith(color: muted),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      key: PageStorageKey(_showFollowUps),
+                      padding: const EdgeInsets.only(bottom: 12),
+                      itemCount: count,
+                      separatorBuilder: (_, __) => Divider(
+                        height: 1,
+                        thickness: .6,
+                        indent: 62,
+                        endIndent: 16,
+                        color: ink.withValues(alpha: .12),
+                      ),
+                      itemBuilder: (context, index) {
+                        final event = _showFollowUps ? null : agenda[index];
+                        final app = event == null
+                            ? _followUps[index]
+                            : event['app'] as JobApplication;
+                        final log = event?['log'] as ApplicationLog?;
+                        return _ReminderRow(
+                          key: ValueKey(log?.id ?? app.id),
+                          app: app,
+                          log: log,
+                          muted: muted,
+                          subtle: subtle,
+                          onOpen: widget.onOpen == null
+                              ? null
+                              : () => Navigator.of(context).pop(app),
+                          onRead: _saving ? null : () => _markRead(app),
+                        );
+                      },
+                    ),
+            ),
+            if (_showFollowUps && count > 1) ...[
+              const Divider(height: 1),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: ink),
+                onPressed: _saving ? null : () => _markRead(),
+                child: Text(AppStrings.markAllAsReadButton),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReminderRow extends StatelessWidget {
+  const _ReminderRow({
+    super.key,
+    required this.app,
+    required this.log,
+    required this.muted,
+    required this.subtle,
+    required this.onOpen,
+    required this.onRead,
+  });
+
+  final JobApplication app;
+  final ApplicationLog? log;
+  final Color muted;
+  final Color subtle;
+  final VoidCallback? onOpen;
+  final VoidCallback? onRead;
+
+  Widget _calendar(BuildContext context, DateTime date) {
+    final text = Theme.of(context).textTheme;
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final month = switch (LanguageManager.current) {
+      AppLanguage.id => const [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'Mei',
+          'Jun',
+          'Jul',
+          'Agu',
+          'Sep',
+          'Okt',
+          'Nov',
+          'Des'
+        ][date.month - 1],
+      AppLanguage.en => DateFormat('MMM', 'en').format(date),
+      AppLanguage.ja => '${date.month}月',
+      AppLanguage.ko => '${date.month}월',
+    };
+    return Container(
+      width: 36,
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      decoration:
+          BoxDecoration(color: subtle, borderRadius: BorderRadius.circular(13)),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(month,
+            style: text.bodySmall
+                ?.copyWith(fontSize: 11, color: muted, height: 1.2)),
+        Text('${date.day}',
+            style: text.titleLarge
+                ?.copyWith(fontSize: 18, color: ink, height: 1.2)),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final ink = theme.colorScheme.onSurface;
+    final date = log?.scheduledAt?.toLocal();
+    final caption = text.bodySmall?.copyWith(color: muted, height: 1.35);
+    final stage = log?.stageName.trim() ?? '';
+    final meta = date == null
+        ? AppStrings.appliedDaysAgo(
+            DateTime.now().difference(app.appliedDate).inDays)
+        : [
+            if (DateUtils.isSameDay(date, DateTime.now()))
+              AppStrings.sectionToday,
+            DateFormat('HH:mm').format(date),
+            if (stage.isNotEmpty) stage,
+          ].join(' · ');
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 10, 16, date == null ? 0 : 10),
+          child: Row(children: [
+            if (date == null)
+              CompanyAvatar(app, size: 36)
+            else
+              _calendar(context, date),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(app.companyName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleMedium?.copyWith(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: ink,
+                          height: 1.3)),
+                  const SizedBox(height: 2),
+                  Text(app.positionTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodyMedium
+                          ?.copyWith(color: muted, height: 1.35)),
+                  const SizedBox(height: 3),
+                  Text(meta,
+                      style: date == null
+                          ? caption
+                          : caption?.copyWith(
+                              color: ink, fontWeight: FontWeight.w600)),
+                ])),
+            if (onOpen != null) ...[
+              const SizedBox(width: 10),
+              Icon(CupertinoIcons.chevron_right, size: 14, color: muted),
+            ],
+          ]),
+        ),
+      ),
+      if (date == null)
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 62, end: 16),
+          child: Row(
+            children: [
+              Expanded(
+                child: _action(context, AppStrings.emailHrButton, () {
+                  HrTemplatesSheet.show(
+                    context,
+                    defaultCompanyName: app.companyName,
+                    defaultPosition: app.positionTitle,
+                  );
+                }),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _action(context, AppStrings.markAsReadButton, onRead),
+              ),
+            ],
+          ),
+        ),
+    ]);
+  }
+
+  Widget _action(BuildContext context, String label, VoidCallback? callback) {
+    return TextButton(
+      onPressed: callback,
+      style: TextButton.styleFrom(
+        alignment: AlignmentDirectional.centerStart,
+        foregroundColor: Theme.of(context).colorScheme.onSurface,
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: Theme.of(context).textTheme.bodySmall?.copyWith(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+      child: Text(label),
     );
   }
 }

@@ -559,7 +559,7 @@ class KoLanguage implements BaseLanguage {
   @override
   String get notificationCenterTitle => '알림 센터';
   @override
-  String get noUrgentReminders => '긴급한 알림이 없습니다';
+  String get noUrgentReminders => '후속 연락이 필요한 지원이 없어요';
   @override
   String activeRemindersCount(int count) => '$count 개의 활성 알림';
   @override
@@ -571,13 +571,13 @@ class KoLanguage implements BaseLanguage {
   @override
   String get testNotificationSentToast => '테스트 알림이 기기로 발송되었습니다!';
   @override
-  String get interviewAgendaSection => '면접 및 전형 일정';
+  String get interviewAgendaSection => '일정';
   @override
-  String get followUpNeededSection => '팔로업 권장 (7일 이상 경과)';
+  String get followUpNeededSection => '후속 연락';
   @override
   String appliedDaysAgo(int days) => '$days 일 전 지원';
   @override
-  String get emailHrButton => '인사팀 이메일';
+  String get emailHrButton => '담당자에게 연락';
   @override
   String get markAsReadButton => '읽음 표시';
   @override
@@ -587,9 +587,9 @@ class KoLanguage implements BaseLanguage {
   @override
   String get markedAllAsReadToast => '모든 팔로업 알림을 읽음으로 표시했습니다.';
   @override
-  String get allSchedulesSafeTitle => '모든 일정이 안전하게 진행 중입니다';
+  String get allSchedulesSafeTitle => '새 알림이 없어요';
   @override
-  String get allSchedulesSafeDesc => '긴급한 면접이나 지연된 지원 건이 없습니다.';
+  String get allSchedulesSafeDesc => '면접과 시험 일정, 후속 연락 알림이 여기에 표시됩니다.';
 
   // HR Templates Sheet
   @override

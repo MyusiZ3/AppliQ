@@ -558,7 +558,7 @@ class EnLanguage implements BaseLanguage {
   @override
   String get notificationCenterTitle => 'Notification Center';
   @override
-  String get noUrgentReminders => 'No urgent reminders';
+  String get noUrgentReminders => 'No pending follow-ups';
   @override
   String activeRemindersCount(int count) => '$count active reminder${count == 1 ? '' : 's'}';
   @override
@@ -570,13 +570,13 @@ class EnLanguage implements BaseLanguage {
   @override
   String get testNotificationSentToast => 'Test notification sent to device!';
   @override
-  String get interviewAgendaSection => 'INTERVIEW & TEST AGENDA';
+  String get interviewAgendaSection => 'Schedule';
   @override
-  String get followUpNeededSection => 'FOLLOW-UP NEEDED (> 7 DAYS)';
+  String get followUpNeededSection => 'Follow-ups';
   @override
   String appliedDaysAgo(int days) => 'Applied $days day${days == 1 ? '' : 's'} ago';
   @override
-  String get emailHrButton => 'Email HR';
+  String get emailHrButton => 'Contact HR';
   @override
   String get markAsReadButton => 'Mark as read';
   @override
@@ -586,9 +586,9 @@ class EnLanguage implements BaseLanguage {
   @override
   String get markedAllAsReadToast => 'All follow-up reminders marked as read.';
   @override
-  String get allSchedulesSafeTitle => 'All Schedules on Track';
+  String get allSchedulesSafeTitle => 'All caught up';
   @override
-  String get allSchedulesSafeDesc => 'No urgent interviews or pending follow-ups.';
+  String get allSchedulesSafeDesc => 'Interview dates, tests and follow-up reminders will appear here.';
 
   // HR Templates Sheet
   @override

@@ -559,7 +559,7 @@ class JaLanguage implements BaseLanguage {
   @override
   String get notificationCenterTitle => '通知センター';
   @override
-  String get noUrgentReminders => '緊急のリマインダーはありません';
+  String get noUrgentReminders => '確認が必要な応募はありません';
   @override
   String activeRemindersCount(int count) => '$count 件のアクティブなリマインダー';
   @override
@@ -571,9 +571,9 @@ class JaLanguage implements BaseLanguage {
   @override
   String get testNotificationSentToast => 'テスト通知を端末に送信しました！';
   @override
-  String get interviewAgendaSection => '面接 & 選考日程';
+  String get interviewAgendaSection => '予定';
   @override
-  String get followUpNeededSection => 'フォローアップ推奨 (7日以上経過)';
+  String get followUpNeededSection => '状況確認';
   @override
   String appliedDaysAgo(int days) => '$days 日前に応募';
   @override
@@ -587,9 +587,9 @@ class JaLanguage implements BaseLanguage {
   @override
   String get markedAllAsReadToast => 'すべてのフォローアップ通知を既読にしました。';
   @override
-  String get allSchedulesSafeTitle => 'すべての予定は順調です';
+  String get allSchedulesSafeTitle => '新しい通知はありません';
   @override
-  String get allSchedulesSafeDesc => '緊急の面接や未対応のフォローアップはありません。';
+  String get allSchedulesSafeDesc => '面接や試験の予定、応募後のリマインダーがここに表示されます。';
 
   // HR Templates Sheet
   @override

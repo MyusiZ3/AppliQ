@@ -4,6 +4,31 @@ import 'package:pdf/widgets.dart' as pw;
 import '../../data/models/user_resume.dart';
 
 class CvAtsPdfBuilder {
+  /// Menormalisasi karakter Unicode (en-dash, em-dash, non-breaking hyphen, smart quotes,
+  /// bullet khusus, zero-width chars, dll.) menjadi karakter ASCII/Latin aman
+  /// agar font PDF bawaan tidak merendernya sebagai kotak bertanda X (missing glyph).
+  static String sanitizePdfText(String input) {
+    if (input.isEmpty) return input;
+    return input
+        // Semua variasi tanda strip / dash / minus Unicode -> ASCII '-'
+        .replaceAll(RegExp(r'[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uFE58\uFE63\uFF0D]'), '-')
+        // Smart single quotes -> ASCII "'"
+        .replaceAll(RegExp(r'[\u2018\u2019\u201A\u201B\u2032]'), "'")
+        // Smart double quotes -> ASCII '"'
+        .replaceAll(RegExp(r'[\u201C\u201D\u201E\u201F\u2033]'), '"')
+        // Ellipsis -> '...'
+        .replaceAll('\u2026', '...')
+        // Panah umum -> '->' / '<-'
+        .replaceAll(RegExp(r'[\u2192\u2794\u27A1]'), '->')
+        .replaceAll('\u2190', '<-')
+        // Bullet simbol di dalam teks -> '-'
+        .replaceAll(RegExp(r'[\u2022\u2023\u25E6\u2043\u2219\u25AA\u25AB\u25B8\u25CF]'), '-')
+        // Non-breaking space & whitespace khusus -> spasi standar
+        .replaceAll(RegExp(r'[\u00A0\u2000-\u200A\u202F\u205F\u3000]'), ' ')
+        // Zero-width / BOM / control chars -> hapus
+        .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '');
+  }
+
   static Future<Uint8List> buildPdf(
     UserResume resume, {
     required bool isEnglish,
@@ -32,7 +57,9 @@ class CvAtsPdfBuilder {
               child: pw.Column(
                 children: [
                   pw.Text(
-                    resume.fullName.isNotEmpty ? resume.fullName.toUpperCase() : 'NAMA LENGKAP',
+                    resume.fullName.isNotEmpty
+                        ? sanitizePdfText(resume.fullName).toUpperCase()
+                        : 'NAMA LENGKAP',
                     style: pw.TextStyle(
                       fontSize: 18,
                       fontWeight: pw.FontWeight.bold,
@@ -51,7 +78,7 @@ class CvAtsPdfBuilder {
               _buildSectionHeader(summaryTitle),
               pw.SizedBox(height: 5),
               pw.Text(
-                resume.summary!.trim(),
+                sanitizePdfText(resume.summary!.trim()),
                 style: pw.TextStyle(fontSize: 9.5, lineSpacing: 1.4),
                 textAlign: pw.TextAlign.justify,
               ),
@@ -118,7 +145,7 @@ class CvAtsPdfBuilder {
     }
 
     return pw.Text(
-      parts.join('  |  '),
+      sanitizePdfText(parts.join('  |  ')),
       style: pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
       textAlign: pw.TextAlign.center,
     );
@@ -169,7 +196,7 @@ class CvAtsPdfBuilder {
         children: [
           // Line 1: Institution Name in BOLD
           pw.Text(
-            edu.institution,
+            sanitizePdfText(edu.institution),
             style: pw.TextStyle(
               fontSize: 10.5,
               fontWeight: pw.FontWeight.bold,
@@ -184,7 +211,7 @@ class CvAtsPdfBuilder {
             children: [
               pw.Expanded(
                 child: pw.Text(
-                  degreeMajorStr,
+                  sanitizePdfText(degreeMajorStr),
                   style: pw.TextStyle(
                     fontSize: 9.5,
                     fontStyle: pw.FontStyle.italic,
@@ -193,7 +220,7 @@ class CvAtsPdfBuilder {
               ),
               if (edu.period.isNotEmpty)
                 pw.Text(
-                  edu.period,
+                  sanitizePdfText(edu.period),
                   style: pw.TextStyle(
                     fontSize: 9.5,
                     fontStyle: pw.FontStyle.italic,
@@ -205,7 +232,7 @@ class CvAtsPdfBuilder {
           if (edu.gpa != null && edu.gpa!.trim().isNotEmpty) ...[
             pw.SizedBox(height: 1.5),
             pw.Text(
-              '${isEnglish ? "GPA" : "IPK"}: ${edu.gpa!.trim()}',
+              '${isEnglish ? "GPA" : "IPK"}: ${sanitizePdfText(edu.gpa!.trim())}',
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
             ),
           ],
@@ -243,7 +270,7 @@ class CvAtsPdfBuilder {
         children: [
           // Line 1: Job Title / Position in BOLD
           pw.Text(
-            exp.position,
+            sanitizePdfText(exp.position),
             style: pw.TextStyle(
               fontSize: 10.5,
               fontWeight: pw.FontWeight.bold,
@@ -258,7 +285,7 @@ class CvAtsPdfBuilder {
             children: [
               pw.Expanded(
                 child: pw.Text(
-                  companyLocationStr,
+                  sanitizePdfText(companyLocationStr),
                   style: pw.TextStyle(
                     fontSize: 9.5,
                     fontStyle: pw.FontStyle.italic,
@@ -267,7 +294,7 @@ class CvAtsPdfBuilder {
               ),
               if (exp.period.isNotEmpty)
                 pw.Text(
-                  exp.period,
+                  sanitizePdfText(exp.period),
                   style: pw.TextStyle(
                     fontSize: 9.5,
                     fontStyle: pw.FontStyle.italic,
@@ -294,14 +321,16 @@ class CvAtsPdfBuilder {
     final widgets = <pw.Widget>[];
 
     for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
+      final line = sanitizePdfText(lines[i]);
       final isBullet = line.startsWith(RegExp(r'^[•\-\*\u2022\u2023\u25E6\u2043\u2219]\s*'));
       final isNumberList = line.startsWith(RegExp(r'^(\d+|[a-zA-Z])[\.\)]\s+'));
       final isColonHeader = line.endsWith(':') && line.length < 40;
 
       if (isBullet) {
         final cleanText = line.replaceFirst(RegExp(r'^[•\-\*\u2022\u2023\u25E6\u2043\u2219]\s*'), '').trim();
-        widgets.add(_buildBulletPoint(cleanText));
+        if (cleanText.isNotEmpty) {
+          widgets.add(_buildBulletPoint(cleanText));
+        }
       } else if (isNumberList) {
         widgets.add(
           pw.Padding(
@@ -357,12 +386,12 @@ class CvAtsPdfBuilder {
                 pw.Expanded(
                   child: pw.RichText(
                     text: pw.TextSpan(
-                      text: cert.title,
+                      text: sanitizePdfText(cert.title),
                       style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
                       children: [
                         if (cert.organization != null && cert.organization!.isNotEmpty)
                           pw.TextSpan(
-                            text: '  -  ${cert.organization}',
+                            text: '  -  ${sanitizePdfText(cert.organization!)}',
                             style: pw.TextStyle(
                               fontSize: 9,
                               fontWeight: pw.FontWeight.normal,
@@ -378,7 +407,7 @@ class CvAtsPdfBuilder {
           ),
           if (cert.year != null && cert.year!.isNotEmpty)
             pw.Text(
-              cert.year!,
+              sanitizePdfText(cert.year!),
               style: pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
             ),
         ],
@@ -408,7 +437,7 @@ class CvAtsPdfBuilder {
                 ),
               ),
               pw.Text(
-                skill.trim(),
+                sanitizePdfText(skill.trim()),
                 style: const pw.TextStyle(fontSize: 9.5),
               ),
             ],
@@ -489,7 +518,7 @@ class CvAtsPdfBuilder {
           ),
           pw.Expanded(
             child: pw.Text(
-              text,
+              sanitizePdfText(text),
               style: pw.TextStyle(fontSize: fontSize, lineSpacing: 1.25),
               textAlign: pw.TextAlign.left,
             ),

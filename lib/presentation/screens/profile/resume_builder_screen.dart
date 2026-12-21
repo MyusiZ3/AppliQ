@@ -6,6 +6,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../data/models/user_resume.dart';
 import '../../../data/repositories/job_repository.dart';
+import '../../../utils/language_manager.dart';
 import '../../../utils/theme_manager.dart';
 import '../../../utils/ui_helper.dart';
 import '../../widgets/appliq_loading.dart';
@@ -40,6 +41,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
   // Structured Lists
   List<EducationItem> _educations = [];
   List<ExperienceItem> _experiences = [];
+  bool? _expNewestFirst;
   List<CertificationItem> _certifications = [];
   List<String> _technicalSkills = [];
   List<String> _softSkills = [];
@@ -243,7 +245,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
               children: [
                 Expanded(
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
                       // Header Card 1: Contact Info
                       _buildSectionCard(
@@ -660,9 +662,77 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
 
   // --- Form 4: Experience Section ---
   Widget _buildExperienceSection(bool isDark) {
+    final lang = LanguageManager.current;
+    final newestLabel = lang == AppLanguage.en
+        ? 'Newest'
+        : (lang == AppLanguage.ja
+            ? '新しい順'
+            : (lang == AppLanguage.ko ? '최신순' : 'Terbaru'));
+    final oldestLabel = lang == AppLanguage.en
+        ? 'Oldest'
+        : (lang == AppLanguage.ja
+            ? '古い順'
+            : (lang == AppLanguage.ko ? '오래된순' : 'Terlama'));
+    final sortLabel = lang == AppLanguage.en
+        ? 'Sort by date:'
+        : (lang == AppLanguage.ja
+            ? '日付順:'
+            : (lang == AppLanguage.ko ? '날짜 정렬:' : 'Urutkan tanggal:'));
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_experiences.length > 1) ...[
+          Row(
+            children: [
+              Icon(
+                CupertinoIcons.arrow_up_arrow_down,
+                size: 13,
+                color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                sortLabel,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondary,
+                ),
+              ),
+              const Spacer(),
+              _buildSortChip(
+                label: newestLabel,
+                isActive: _expNewestFirst == true,
+                isDark: isDark,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _expNewestFirst = true;
+                    _experiences.sort(
+                      (a, b) => ExperienceItem.compareByDate(a, b, newestFirst: true),
+                    );
+                  });
+                },
+              ),
+              const SizedBox(width: 6),
+              _buildSortChip(
+                label: oldestLabel,
+                isActive: _expNewestFirst == false,
+                isDark: isDark,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _expNewestFirst = false;
+                    _experiences.sort(
+                      (a, b) => ExperienceItem.compareByDate(a, b, newestFirst: false),
+                    );
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
         ..._experiences.asMap().entries.map((entry) {
           final i = entry.key;
           final exp = entry.value;
@@ -684,6 +754,37 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
           isDark: isDark,
         ),
       ],
+    );
+  }
+
+  Widget _buildSortChip({
+    required String label,
+    required bool isActive,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    final activeBg = isDark ? Colors.white : const Color(0xFF18181B);
+    final activeFg = isDark ? const Color(0xFF18181B) : Colors.white;
+    final inactiveBg = isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5);
+    final inactiveFg = isDark ? AppColors.textSecondaryDark : AppColors.textSecondary;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: isActive ? activeBg : inactiveBg,
+          borderRadius: BorderRadius.circular(100),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: isActive ? activeFg : inactiveFg,
+          ),
+        ),
+      ),
     );
   }
 

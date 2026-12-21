@@ -174,6 +174,81 @@ class ExperienceItem {
       notes: notes ?? this.notes,
     );
   }
+
+  /// Tanggal efektif untuk pengurutan pengalaman kerja (mendukung startDate/endDate maupun teks period bebas)
+  DateTime get effectiveSortDate {
+    if (isCurrentlyWorking) return DateTime(9999, 12, 31);
+    if (endDate != null) return endDate!;
+    if (startDate != null) return startDate!;
+    return _parsePeriodDate(period, preferEnd: true) ?? DateTime(1970, 1, 1);
+  }
+
+  DateTime get effectiveStartDate {
+    if (startDate != null) return startDate!;
+    return _parsePeriodDate(period, preferEnd: false) ?? DateTime(1970, 1, 1);
+  }
+
+  static int compareByDate(
+    ExperienceItem a,
+    ExperienceItem b, {
+    required bool newestFirst,
+  }) {
+    final primary = a.effectiveSortDate.compareTo(b.effectiveSortDate);
+    if (primary != 0) return newestFirst ? -primary : primary;
+    final secondary = a.effectiveStartDate.compareTo(b.effectiveStartDate);
+    return newestFirst ? -secondary : secondary;
+  }
+
+  static DateTime? _parsePeriodDate(String raw, {required bool preferEnd}) {
+    final text = raw.trim().toLowerCase();
+    if (text.isEmpty) return null;
+    if (preferEnd &&
+        (text.contains('sekarang') ||
+            text.contains('present') ||
+            text.contains('now') ||
+            text.contains('saat ini'))) {
+      return DateTime(9999, 12, 31);
+    }
+
+    const monthMap = <String, int>{
+      'jan': 1, 'januari': 1, 'january': 1,
+      'feb': 2, 'februari': 2, 'february': 2,
+      'mar': 3, 'maret': 3, 'march': 3,
+      'apr': 4, 'april': 4,
+      'mei': 5, 'may': 5,
+      'jun': 6, 'juni': 6, 'june': 6,
+      'jul': 7, 'juli': 7, 'july': 7,
+      'agu': 8, 'ags': 8, 'aug': 8, 'agustus': 8, 'august': 8,
+      'sep': 9, 'sept': 9, 'september': 9,
+      'okt': 10, 'oct': 10, 'oktober': 10, 'october': 10,
+      'nov': 11, 'november': 11,
+      'des': 12, 'dec': 12, 'desember': 12, 'december': 12,
+    };
+
+    final yearMatches = RegExp(r'\b(19\d{2}|20\d{2})\b').allMatches(text).toList();
+    if (yearMatches.isEmpty) return null;
+
+    final targetMatch = preferEnd ? yearMatches.last : yearMatches.first;
+    final year = int.tryParse(targetMatch.group(1) ?? '');
+    if (year == null) return null;
+
+    final prefixStart = (targetMatch.start - 16).clamp(0, targetMatch.start);
+    final prefix = text.substring(prefixStart, targetMatch.start);
+    int month = preferEnd ? 12 : 1;
+    for (final entry in monthMap.entries) {
+      if (RegExp('\\b${entry.key}\\b').hasMatch(prefix)) {
+        month = entry.value;
+        break;
+      }
+    }
+    final numericMonth = RegExp(r'(\d{1,2})\s*[/\-]\s*$').firstMatch(prefix);
+    if (numericMonth != null) {
+      final m = int.tryParse(numericMonth.group(1) ?? '');
+      if (m != null && m >= 1 && m <= 12) month = m;
+    }
+
+    return DateTime(year, month, 1);
+  }
 }
 
 class CertificationItem {

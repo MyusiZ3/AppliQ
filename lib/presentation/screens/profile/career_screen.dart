@@ -24,6 +24,22 @@ class CareerScreen extends StatefulWidget {
 class _CareerScreenState extends State<CareerScreen> {
   UserResume? _resume;
   bool _isLoading = true;
+  bool _expNewestFirst = true;
+
+  Future<void> _sortExperiencesByDate(bool newestFirst) async {
+    if (_resume == null || _resume!.experiences.length < 2) return;
+    HapticFeedback.selectionClick();
+    final sorted = List<ExperienceItem>.from(_resume!.experiences)
+      ..sort(
+        (a, b) => ExperienceItem.compareByDate(a, b, newestFirst: newestFirst),
+      );
+    final updated = _resume!.copyWith(experiences: sorted);
+    setState(() {
+      _expNewestFirst = newestFirst;
+      _resume = updated;
+    });
+    await _saveResume(updated);
+  }
 
   @override
   void initState() {
@@ -1460,10 +1476,72 @@ class _CareerScreenState extends State<CareerScreen> {
                 ),
               ],
             ),
-            IconButton(
-              icon: const Icon(CupertinoIcons.plus_circle_fill, size: 24),
-              color: isDark ? AppColors.pastelLime : const Color(0xFF18181B),
-              onPressed: () => _showExperienceForm(),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if ((_resume?.experiences.length ?? 0) > 1) ...[
+                  GestureDetector(
+                    onTap: () => _sortExperiencesByDate(!_expNewestFirst),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF27272A)
+                            : const Color(0xFFF4F4F5),
+                        borderRadius: BorderRadius.circular(100),
+                        border: Border.all(
+                          color: borderColor,
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.arrow_up_arrow_down,
+                            size: 11,
+                            color: isDark
+                                ? AppColors.textPrimaryDark
+                                : AppColors.textPrimary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _expNewestFirst
+                                ? (LanguageManager.isEnglish
+                                    ? 'Newest'
+                                    : (LanguageManager.isJapanese
+                                        ? '新しい順'
+                                        : (LanguageManager.isKorean
+                                            ? '최신순'
+                                            : 'Terbaru')))
+                                : (LanguageManager.isEnglish
+                                    ? 'Oldest'
+                                    : (LanguageManager.isJapanese
+                                        ? '古い順'
+                                        : (LanguageManager.isKorean
+                                            ? '오래된순'
+                                            : 'Terlama'))),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? AppColors.textPrimaryDark
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                IconButton(
+                  icon: const Icon(CupertinoIcons.plus_circle_fill, size: 24),
+                  color: isDark ? AppColors.pastelLime : const Color(0xFF18181B),
+                  onPressed: () => _showExperienceForm(),
+                ),
+              ],
             ),
           ],
         ),

@@ -225,7 +225,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: primaryColor,
+                      color: isDark ? primaryColor : const Color(0xFF18181B),
                     ),
                   )
                 : Icon(
@@ -420,12 +420,8 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                   child: ElevatedButton(
                     onPressed: () => _openPreview(initialTab: 1),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: isMonochrome
-                          ? (isDark ? Colors.white : const Color(0xFF18181B))
-                          : AppColors.pastelLime,
-                      foregroundColor: isMonochrome
-                          ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                          : AppColors.textOnPastel,
+                      backgroundColor: primaryColor,
+                      foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome),
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: _roundedRectangle(12),
@@ -471,7 +467,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
           color: isExpanded
               ? (isMonochrome
                   ? (isDark ? Colors.white54 : const Color(0xFF18181B))
-                  : (isDark ? AppColors.pastelLime.withValues(alpha: 0.6) : AppColors.pastelLime))
+                  : (isDark ? AppColors.pastelLime.withValues(alpha: 0.6) : primaryColor))
               : borderColor,
           width: isExpanded ? 1.4 : 0.8,
         ),
@@ -496,7 +492,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                       color: isExpanded
                           ? (isMonochrome
                               ? (isDark ? Colors.white.withValues(alpha: 0.15) : Colors.black.withValues(alpha: 0.08))
-                              : AppColors.pastelLime.withValues(alpha: 0.2))
+                              : (isDark ? AppColors.pastelLime.withValues(alpha: 0.2) : AppColors.surfaceVariant))
                           : (isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5)),
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -878,9 +874,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                 icon: const Icon(CupertinoIcons.plus, size: 20),
                 style: IconButton.styleFrom(
                   backgroundColor: primaryColor,
-                  foregroundColor: isMonochrome
-                      ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                      : AppColors.textOnPastel,
+                  foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -1079,9 +1073,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
             title: Text(opt, style: const TextStyle(fontSize: 13)),
             value: isChecked,
             activeColor: primaryColor,
-            checkColor: isMonochrome
-                ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                : AppColors.textOnPastel,
+            checkColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome),
             onChanged: (val) {
               setState(() {
                 if (val == true) {
@@ -1269,12 +1261,8 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                         Navigator.pop(ctx);
                       },
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isMonochrome
-                            ? (isDark ? Colors.white : const Color(0xFF18181B))
-                            : primaryColor,
-                        foregroundColor: isMonochrome
-                            ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                            : AppColors.textOnPastel,
+                        backgroundColor: primaryColor,
+                        foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
@@ -1453,12 +1441,8 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                         Navigator.pop(ctx);
                       },
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isMonochrome
-                            ? (isDark ? Colors.white : const Color(0xFF18181B))
-                            : primaryColor,
-                        foregroundColor: isMonochrome
-                            ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                            : AppColors.textOnPastel,
+                        backgroundColor: primaryColor,
+                        foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
@@ -1605,12 +1589,8 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                         Navigator.pop(ctx);
                       },
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isMonochrome
-                            ? (isDark ? Colors.white : const Color(0xFF18181B))
-                            : primaryColor,
-                        foregroundColor: isMonochrome
-                            ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                            : AppColors.textOnPastel,
+                        backgroundColor: primaryColor,
+                        foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
@@ -1676,7 +1656,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
                       fontSize: 11.5,
                       color: isMonochrome
                           ? (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569))
-                          : primaryColor,
+                          : (isDark ? primaryColor : const Color(0xFF18181B)),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -1718,7 +1698,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
           border: Border.all(
             color: isMonochrome
                 ? (isDark ? Colors.white38 : Colors.black26)
-                : AppColors.pastelLime.withValues(alpha: 0.5),
+                : (isDark ? AppColors.pastelLime.withValues(alpha: 0.5) : AppColors.borderLight),
             style: BorderStyle.solid,
             width: 1.2,
           ),
@@ -1732,7 +1712,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
               fontWeight: FontWeight.w700,
               color: isMonochrome
                   ? (isDark ? Colors.white : const Color(0xFF18181B))
-                  : primaryColor,
+                  : (isDark ? primaryColor : const Color(0xFF18181B)),
             ),
           ),
         ),
@@ -1794,7 +1774,7 @@ class _ResumeBuilderScreenState extends State<ResumeBuilderScreen> {
               borderSide: BorderSide(
                 color: isMonochrome
                     ? (isDark ? Colors.white : const Color(0xFF18181B))
-                    : primaryColor,
+                    : (isDark ? primaryColor : const Color(0xFF18181B)),
                 width: 1.5,
               ),
             ),

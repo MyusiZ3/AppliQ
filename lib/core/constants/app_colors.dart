@@ -72,17 +72,13 @@ class AppColors {
 
   // Dynamic Theme Resolvers
   static Color getPrimary({required bool isDark, required bool isMonochrome}) {
-    if (isMonochrome) {
-      return isDark ? Colors.white : const Color(0xFF18181B);
-    }
-    return pastelLime;
+    if (!isDark) return const Color(0xFF18181B);
+    return isMonochrome ? Colors.white : pastelLime;
   }
 
   static Color getOnPrimary({required bool isDark, required bool isMonochrome}) {
-    if (isMonochrome) {
-      return isDark ? const Color(0xFF18181B) : Colors.white;
-    }
-    return textOnPastel;
+    if (!isDark) return Colors.white;
+    return isMonochrome ? const Color(0xFF18181B) : textOnPastel;
   }
 
   static Color getBackground({required bool isDark, required bool isMonochrome}) {

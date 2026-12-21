@@ -18,10 +18,8 @@ class AppTheme {
     final isDark = brightness == Brightness.dark;
     final isMonochrome = accentMode == AccentThemeMode.monochrome;
 
-    final primary = isMonochrome
-        ? (isDark ? Colors.white : const Color(0xFF18181B))
-        : AppColors.pastelLime;
-
+    final action = AppColors.getPrimary(isDark: isDark, isMonochrome: isMonochrome);
+    final onAction = AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMonochrome);
     final secondary = isMonochrome
         ? (isDark ? const Color(0xFFA1A1AA) : const Color(0xFF71717A))
         : AppColors.pastelLavender;
@@ -37,8 +35,8 @@ class AppTheme {
 
     final colorScheme = ColorScheme(
       brightness: brightness,
-      primary: primary,
-      onPrimary: isMonochrome ? (isDark ? const Color(0xFF18181B) : Colors.white) : AppColors.textOnPastel,
+      primary: action,
+      onPrimary: onAction,
       secondary: secondary,
       onSecondary: AppColors.textOnPastel,
       surface: surface,
@@ -52,6 +50,11 @@ class AppTheme {
       brightness: brightness,
       scaffoldBackgroundColor: background,
       colorScheme: colorScheme,
+      textSelectionTheme: isDark ? null : TextSelectionThemeData(
+        cursorColor: action,
+        selectionHandleColor: action,
+        selectionColor: action.withValues(alpha: .14),
+      ),
       textTheme: GoogleFonts.interTextTheme(
         TextTheme(
           displayLarge: TextStyle(
@@ -100,7 +103,7 @@ class AppTheme {
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: surface,
-        selectedItemColor: primary,
+        selectedItemColor: action,
         unselectedItemColor: textHint,
         type: BottomNavigationBarType.fixed,
         elevation: 0,
@@ -109,10 +112,8 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: primary,
-          foregroundColor: isMonochrome
-              ? (isDark ? const Color(0xFF18181B) : Colors.white)
-              : AppColors.textOnPastel,
+          backgroundColor: action,
+          foregroundColor: onAction,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
@@ -127,8 +128,8 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: primary,
-          side: BorderSide(color: primary, width: 1.5),
+          foregroundColor: action,
+          side: BorderSide(color: action, width: 1.5),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -142,7 +143,7 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: isDark ? primary : const Color(0xFF18181B),
+          foregroundColor: action,
           textStyle: GoogleFonts.inter(
             fontSize: 14,
             fontWeight: FontWeight.w700,
@@ -151,7 +152,7 @@ class AppTheme {
         ),
       ),
       cupertinoOverrideTheme: CupertinoThemeData(
-        primaryColor: isDark ? primary : const Color(0xFF18181B),
+        primaryColor: action,
       ),
       cardTheme: CardThemeData(
         color: surface,
@@ -175,7 +176,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: primary, width: 1.5),
+          borderSide: BorderSide(color: action, width: 1.5),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         hintStyle: GoogleFonts.inter(

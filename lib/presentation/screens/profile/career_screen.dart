@@ -149,9 +149,7 @@ class _CareerScreenState extends State<CareerScreen> {
             final bottomInset = MediaQuery.of(modalCtx).viewInsets.bottom;
             final cardBg = AppColors.getSurface(isDark: isDark, isMonochrome: isMono);
             final borderColor = AppColors.getBorder(isDark: isDark, isMonochrome: isMono);
-            final primaryColor = isMono
-                ? (isDark ? Colors.white : const Color(0xFF18181B))
-                : AppColors.pastelLime;
+            final primaryColor = AppColors.getPrimary(isDark: isDark, isMonochrome: isMono);
 
             return Container(
               constraints: BoxConstraints(
@@ -270,7 +268,7 @@ class _CareerScreenState extends State<CareerScreen> {
                                           color: isSelected
                                               ? (isMono
                                                   ? (isDark ? Colors.white : const Color(0xFF18181B))
-                                                  : (isDark ? AppColors.pastelLime.withValues(alpha: 0.18) : AppColors.pastelLime.withValues(alpha: 0.35)))
+                                                  : (isDark ? AppColors.pastelLime.withValues(alpha: 0.18) : AppColors.surfaceVariant))
                                               : (isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5)),
                                           borderRadius: BorderRadius.circular(10),
                                           border: Border.all(
@@ -617,9 +615,7 @@ class _CareerScreenState extends State<CareerScreen> {
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
-                          foregroundColor: isMono
-                              ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                              : AppColors.textOnPastel,
+                          foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMono),
                           padding: const EdgeInsets.symmetric(vertical: 15),
                           elevation: 0,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -851,9 +847,7 @@ class _CareerScreenState extends State<CareerScreen> {
         final isMono = accentMode == AccentThemeMode.monochrome;
         final cardBg = AppColors.getSurface(isDark: isDark, isMonochrome: isMono);
         final borderColor = AppColors.getBorder(isDark: isDark, isMonochrome: isMono);
-        final primaryColor = isMono
-            ? (isDark ? Colors.white : const Color(0xFF18181B))
-            : AppColors.pastelLime;
+        final primaryColor = AppColors.getPrimary(isDark: isDark, isMonochrome: isMono);
 
         final experiences = _resume?.experiences ?? [];
         final activeRole = experiences.cast<ExperienceItem?>().firstWhere(
@@ -910,7 +904,7 @@ class _CareerScreenState extends State<CareerScreen> {
                     decoration: BoxDecoration(
                       color: isMono
                           ? (isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5))
-                          : (isDark ? AppColors.pastelLime.withValues(alpha: 0.18) : AppColors.pastelLime.withValues(alpha: 0.35)),
+                          : (isDark ? AppColors.pastelLime.withValues(alpha: 0.18) : AppColors.surfaceVariant),
                       borderRadius: BorderRadius.circular(100),
                       border: Border.all(
                         color: isMono ? borderColor : (isDark ? AppColors.pastelLime.withValues(alpha: 0.4) : const Color(0xFF18181B)),
@@ -1107,7 +1101,7 @@ class _CareerScreenState extends State<CareerScreen> {
                     size: 14,
                     color: isMono
                         ? (isDark ? Colors.white : const Color(0xFF18181B))
-                        : (isDark ? AppColors.pastelLime : const Color(0xFF65A30D)),
+                        : (isDark ? AppColors.pastelLime : const Color(0xFF18181B)),
                   ),
                   label: Text(AppStrings.setCurrentlyWorkingBtn),
                   style: OutlinedButton.styleFrom(
@@ -1361,9 +1355,7 @@ class _CareerScreenState extends State<CareerScreen> {
                         onPressed: () => _showExperienceForm(itemToEdit: activeRole),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
-                          foregroundColor: isMono
-                              ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                              : AppColors.textOnPastel,
+                          foregroundColor: AppColors.getOnPrimary(isDark: isDark, isMonochrome: isMono),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           elevation: 0,

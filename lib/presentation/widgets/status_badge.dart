@@ -28,7 +28,7 @@ class StatusBadge extends StatelessWidget {
     if (isMono) {
       final color = StatusHelper.getStatusColor(status);
       bg = color.withValues(alpha: 0.12);
-      fg = color;
+      fg = isDark ? color : AppColors.textPrimary;
       border = Border.all(color: color.withValues(alpha: 0.28), width: 0.8);
     } else {
       switch (status) {

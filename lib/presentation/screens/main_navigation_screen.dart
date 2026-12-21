@@ -57,7 +57,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           onTap: (index) => setState(() => _currentIndex = index),
           type: BottomNavigationBarType.fixed,
           backgroundColor: isDark ? AppColors.surfaceDark : AppColors.surface,
-          selectedItemColor: AppColors.primary,
+          selectedItemColor: Theme.of(context).colorScheme.primary,
           unselectedItemColor: isDark ? AppColors.textHintDark : AppColors.textHint,
           selectedFontSize: 11,
           unselectedFontSize: 11,

@@ -1,3 +1,6 @@
+import '../../../services/company_logo_service.dart';
+import '../../widgets/company_editor.dart';
+import '../../../data/models/job_application.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -7,6 +10,7 @@ import '../../../core/constants/app_enums.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../data/repositories/job_repository.dart';
 import '../../../utils/theme_manager.dart';
+import '../../../utils/language_manager.dart';
 import '../../../utils/ui_helper.dart';
 import '../../widgets/export_sheet.dart';
 import '../../widgets/empty_state_view.dart';
@@ -25,6 +29,9 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  List<List<JobApplication>> _companies = [];
+  bool _syncingLogos = false;
+  bool _allCompanies = false;
   Map<String, dynamic> _stats = {};
   bool _isLoading = true;
   int _selectedTab = 0; // 0: Kategori Status, 1: Sistem & Portal
@@ -51,8 +58,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final data =
           await widget.repository.getDashboardStats(forceRefresh: forceRefresh);
+      final groups=groupCompanies(await widget.repository.getApplications())
+        ..sort((a,b)=>companyKey(a.first.companyName).compareTo(companyKey(b.first.companyName)));
       if (mounted) {
         setState(() {
+          _companies=groups;
           _stats = data;
           _isLoading = false;
         });
@@ -591,6 +601,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       ),
                                     ),
                                   ] else ...[
+                                    _companyList(),
+                                    const SizedBox(height: 16),
                                     // Work System Distribution Card
                                     NotchedCard(
                                       padding: const EdgeInsets.all(18),
@@ -724,6 +736,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _syncLogos() async {
+    if (_syncingLogos) return;
+    setState(() => _syncingLogos = true);
+    try {
+      final user = await widget.repository.getCurrentUserProfile();
+      if (user == null) return;
+      await CompanyLogoService.refresh(user, force: true);
+      if (mounted) {
+        UIHelper.showSuccessSnackBar(context, LanguageManager.isIndonesian
+            ? 'Logo perusahaan diperbarui.'
+            : 'Company logos synced.');
+      }
+    } catch (error) {
+      if (mounted) UIHelper.handleError(context, error);
+    } finally {
+      if (mounted) setState(() => _syncingLogos = false);
+    }
+  }
+
+  Widget _companyList() {
+    final theme = Theme.of(context);
+    final ink = theme.colorScheme.onSurface;
+    final text = theme.textTheme;
+    final muted = theme.brightness == Brightness.dark
+        ? AppColors.textSecondaryDark : const Color(0xFF52525B);
+    const limit = 5;
+    final visible = _allCompanies ? _companies : _companies.take(limit);
+    return NotchedCard(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
+      child: Column(children: [
+        Row(children: [
+          Expanded(child: Text('${AppStrings.appliedCompanies} (${_companies.length})',
+            style: text.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w700))),
+          IconButton(
+            tooltip: LanguageManager.isIndonesian ? 'Sinkronkan logo' : 'Sync logos',
+            onPressed: _syncingLogos ? null : _syncLogos,
+            icon: _syncingLogos
+                ? const CupertinoActivityIndicator()
+                : Icon(CupertinoIcons.arrow_clockwise, size: 18, color: ink),
+          ),
+        ]),
+        for (final roles in visible)
+          ListTile(
+            contentPadding: const EdgeInsets.only(right: 6),
+            horizontalTitleGap: 12,
+            leading: CompanyAvatar(roles.first, size: 40),
+            title: Text(roles.first.companyName,
+              maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: text.titleMedium?.copyWith(fontSize: 14, color: ink, fontWeight: FontWeight.w700)),
+            subtitle: Text(roles.map((r) => r.positionTitle).join(' · '),
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(color: muted)),
+            trailing: Icon(CupertinoIcons.pencil, color: ink, size: 18, semanticLabel: AppStrings.edit),
+            onTap: () => CompanyEditor.show(context, widget.repository, roles),
+          ),
+        if (_companies.length > limit)
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: ink),
+            onPressed: () => setState(() => _allCompanies = !_allCompanies),
+            icon: Icon(_allCompanies ? CupertinoIcons.chevron_up : CupertinoIcons.chevron_down, size: 14),
+            label: Text(_allCompanies
+                ? (LanguageManager.isIndonesian ? 'Ringkas' : 'Show less')
+                : AppStrings.viewAll),
+          ),
+      ]),
     );
   }
 

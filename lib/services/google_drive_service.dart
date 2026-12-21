@@ -13,6 +13,9 @@ class GoogleAuthClient extends http.BaseClient {
   GoogleAuthClient(this._headers);
 
   @override
+  void close() => _client.close();
+
+  @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     return _client.send(request..headers.addAll(_headers));
   }
@@ -28,6 +31,48 @@ class GoogleDriveService {
       drive.DriveApi.driveFileScope,
     ],
   );
+
+  static Future<T> withDrive<T>(
+      String email, Future<T> Function(drive.DriveApi) action,
+      {bool interactive = false}) async {
+    var account = await _googleSignIn.signInSilently();
+    if (account == null && interactive) account = await _googleSignIn.signIn();
+    if (account == null || account.email.toLowerCase() != email.toLowerCase()) {
+      throw StateError('Google account mismatch');
+    }
+    if (interactive &&
+        !await _googleSignIn.requestScopes([drive.DriveApi.driveFileScope])) {
+      throw StateError('Google Drive permission required');
+    }
+    final client = GoogleAuthClient(await account.authHeaders);
+    try {
+      return await action(drive.DriveApi(client))
+          .timeout(const Duration(seconds: 45));
+    } finally {
+      client.close();
+    }
+  }
+
+  static Future<String> ensureFolder(drive.DriveApi api, String name) async {
+    Future<String> folder(String parent, String label) async {
+      final escaped = label.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+      final result = await api.files.list(
+          q: "mimeType = 'application/vnd.google-apps.folder' and name = '$escaped' and '$parent' in parents and trashed = false",
+          spaces: 'drive',
+          $fields: 'files(id)');
+      final id = result.files?.firstOrNull?.id;
+      if (id != null) return id;
+      final created = await api.files.create(
+          drive.File()
+            ..name = label
+            ..parents = [parent]
+            ..mimeType = 'application/vnd.google-apps.folder',
+          $fields: 'id');
+      return created.id!;
+    }
+
+    return folder(await folder('root', 'AppliQ'), name);
+  }
 
   static const List<String> allowedDocumentExtensions = [
     'pdf',
@@ -59,11 +104,12 @@ class GoogleDriveService {
     final pickedFile = result.files.first;
 
     // Validasi ekstensi di layer Dart agar kompatibel dan aman di semua perangkat
-    final extension = (pickedFile.extension != null && pickedFile.extension!.isNotEmpty)
-        ? pickedFile.extension!.toLowerCase()
-        : (pickedFile.name.contains('.')
-            ? pickedFile.name.split('.').last.toLowerCase()
-            : '');
+    final extension =
+        (pickedFile.extension != null && pickedFile.extension!.isNotEmpty)
+            ? pickedFile.extension!.toLowerCase()
+            : (pickedFile.name.contains('.')
+                ? pickedFile.name.split('.').last.toLowerCase()
+                : '');
 
     if (!allowedDocumentExtensions.contains(extension)) {
       throw Exception(
@@ -90,54 +136,14 @@ class GoogleDriveService {
     final authenticateClient = GoogleAuthClient(authHeaders);
     final driveApi = drive.DriveApi(authenticateClient);
 
-    // 1. Locate or create root 'AppliQ' folder
-    final folderQuery = await driveApi.files.list(
-      q: "mimeType = 'application/vnd.google-apps.folder' and name = 'AppliQ' and trashed = false",
-      $fields: 'files(id, name)',
-      spaces: 'drive',
-    );
-
-    String appliQFolderId;
-    if (folderQuery.files != null && folderQuery.files!.isNotEmpty) {
-      appliQFolderId = folderQuery.files!.first.id!;
-    } else {
-      final rootFolder = await driveApi.files.create(
-        drive.File()
-          ..name = 'AppliQ'
-          ..parents = ['root']
-          ..mimeType = 'application/vnd.google-apps.folder',
-        $fields: 'id, name, parents',
-      );
-      appliQFolderId = rootFolder.id!;
-    }
-
     // 2. Locate or create subfolder '[Company]_[Job]' inside 'AppliQ'
-    final cleanCompany = companyName.trim().isEmpty ? 'Company' : companyName.trim();
-    final cleanPosition = positionTitle.trim().isEmpty ? 'Job' : positionTitle.trim();
+    final cleanCompany =
+        companyName.trim().isEmpty ? 'Company' : companyName.trim();
+    final cleanPosition =
+        positionTitle.trim().isEmpty ? 'Job' : positionTitle.trim();
     final subFolderName = '${cleanCompany}_$cleanPosition'
-        .replaceAll(RegExp(r"['""/\\?%*:|<> ]"), '_');
-    final safeQueryName = subFolderName.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
-
-    final subFolderQuery = await driveApi.files.list(
-      q: "mimeType = 'application/vnd.google-apps.folder' and name = '$safeQueryName' and '$appliQFolderId' in parents and trashed = false",
-      $fields: 'files(id, name)',
-      spaces: 'drive',
-    );
-
-    String subFolderId;
-    if (subFolderQuery.files != null && subFolderQuery.files!.isNotEmpty) {
-      subFolderId = subFolderQuery.files!.first.id!;
-    } else {
-      final subFolder = await driveApi.files.create(
-        drive.File()
-          ..name = subFolderName
-          ..parents = [appliQFolderId]
-          ..mimeType = 'application/vnd.google-apps.folder',
-        $fields: 'id, name',
-      );
-      subFolderId = subFolder.id!;
-    }
-
+        .replaceAll(RegExp(r"['" "/\\?%*:|<> ]"), '_');
+    final subFolderId = await ensureFolder(driveApi, subFolderName);
     // 3. Prepare media stream and upload file
     drive.Media media;
     if (kIsWeb || pickedFile.bytes != null) {

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
@@ -8,11 +10,13 @@ import '../../../core/localization/app_strings.dart';
 import '../../../data/models/job_application.dart';
 import '../../../data/models/user_resume.dart';
 import '../../../data/repositories/job_repository.dart';
+import '../../../services/company_logo_service.dart';
 import '../../../services/google_drive_service.dart';
 import '../../../services/local_cache_service.dart';
 import '../../../utils/language_manager.dart';
 import '../../../utils/theme_manager.dart';
 import '../../../utils/ui_helper.dart';
+import '../../widgets/company_editor.dart';
 import '../../widgets/notched_pill_card.dart';
 import '../../widgets/job_description_parser_sheet.dart';
 
@@ -60,6 +64,10 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   bool _showAllPortals = false;
   bool _isSaved = false;
   bool _hasDraft = false;
+
+  Uint8List? _companyLogo;
+  final _previousCompanies = <String, JobApplication>{};
+  final _rolesByCompany = <String, Set<String>>{};
 
   Set<String> _userCompanies = {};
   Set<String> _userPositions = {};
@@ -175,30 +183,6 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     'Singapura',
     'Kuala Lumpur, Malaysia',
   ];
-
-  List<String> get _combinedCompanySuggestions {
-    final seen = <String>{};
-    final list = <String>[];
-    for (final c in _userCompanies) {
-      if (seen.add(c.toLowerCase())) list.add(c);
-    }
-    for (final c in _defaultCompanies) {
-      if (seen.add(c.toLowerCase())) list.add(c);
-    }
-    return list;
-  }
-
-  List<String> get _combinedPositionSuggestions {
-    final seen = <String>{};
-    final list = <String>[];
-    for (final p in _userPositions) {
-      if (seen.add(p.toLowerCase())) list.add(p);
-    }
-    for (final p in _defaultPositions) {
-      if (seen.add(p.toLowerCase())) list.add(p);
-    }
-    return list;
-  }
 
   List<String> get _combinedLocationSuggestions {
     final seen = <String>{};
@@ -382,6 +366,15 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       final apps = await widget.repository.getApplications(forceRefresh: false);
       if (!mounted) return;
       setState(() {
+        for (final app in apps) {
+          final key = companyKey(app.companyName);
+          if (key.isEmpty) continue;
+          _previousCompanies.putIfAbsent(key, () => app);
+          final role = app.positionTitle.trim();
+          if (role.isNotEmpty) {
+            _rolesByCompany.putIfAbsent(key, () => <String>{}).add(role);
+          }
+        }
         _userCompanies = apps
             .map((a) => a.companyName.trim())
             .where((name) => name.isNotEmpty)
@@ -632,8 +625,10 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         employmentType: _employmentType,
         workSystem: _workSystem,
         jobPortal: _jobPortal,
-        jobPortalCustom: _jobPortal == JobPortal.lainnya &&
-                _portalCustomController.text.isNotEmpty
+        jobPortalCustom: (_jobPortal == JobPortal.lainnya ||
+                    _jobPortal == JobPortal.referral ||
+                    _jobPortal == JobPortal.directEmail) &&
+                _portalCustomController.text.trim().isNotEmpty
             ? _portalCustomController.text.trim()
             : null,
         jobUrl: _urlController.text.trim().isEmpty
@@ -663,11 +658,32 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           UIHelper.showSuccessSnackBar(context, AppStrings.successUpdated);
         }
       } else {
-        await widget.repository.createApplication(application);
+        final created = await widget.repository.createApplication(application);
         _isSaved = true;
         await LocalCacheService.clearFormDraft();
+        final logo = _companyLogo;
+        var logoFailed = false;
+        if (logo != null) {
+          try {
+            final user = await widget.repository.getCurrentUserProfile();
+            if (user == null || user.id != created.userId) {
+              throw StateError('Account changed');
+            }
+            await CompanyLogoService.save(
+              user, created.companyName, created.companyName, logo,
+            );
+          } catch (_) {
+            logoFailed = true;
+          }
+        }
         if (mounted) {
-          UIHelper.showSuccessSnackBar(context, AppStrings.successSaved);
+          if (logoFailed) {
+            UIHelper.showInfoSnackBar(context, LanguageManager.isIndonesian
+                ? 'Lamaran tersimpan. Logo gagal diunggah. Kamu bisa menambahkannya lewat Edit perusahaan.'
+                : 'Application saved. The logo upload failed. You can add it from Edit company.');
+          } else {
+            UIHelper.showSuccessSnackBar(context, AppStrings.successSaved);
+          }
         }
       }
 
@@ -963,29 +979,36 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                   icon: CupertinoIcons.building_2_fill,
                   isDark: isDark,
                   children: [
-                    _buildAutocompleteTextField(
+                    _buildHistoryField(
                       controller: _companyController,
                       focusNode: _companyFocusNode,
                       label: AppStrings.companyNameLabel,
                       hint: AppStrings.companyNameHint,
                       icon: CupertinoIcons.building_2_fill,
                       isDark: isDark,
-                      allSuggestions: _combinedCompanySuggestions,
+                      allSuggestions: _defaultCompanies,
                       userHistory: _userCompanies,
+                      onSelected: () => _positionFocusNode.requestFocus(),
                       validator: (v) => v == null || v.trim().isEmpty
                           ? AppStrings.companyNameRequired
                           : null,
                     ),
+                    if (!isEditing) ...[
+                      const SizedBox(height: 8),
+                      _buildCompanyLogo(),
+                    ],
                     const SizedBox(height: 14),
-                    _buildAutocompleteTextField(
+                    _buildHistoryField(
                       controller: _positionController,
                       focusNode: _positionFocusNode,
                       label: AppStrings.positionTitleLabel,
                       hint: AppStrings.positionTitleHint,
                       icon: CupertinoIcons.briefcase_fill,
                       isDark: isDark,
-                      allSuggestions: _combinedPositionSuggestions,
+                      allSuggestions: _defaultPositions,
                       userHistory: _userPositions,
+                      prioritizeCompanyRoles: true,
+                      onSelected: () => _locationFocusNode.requestFocus(),
                       validator: (v) => v == null || v.trim().isEmpty
                           ? AppStrings.positionTitleRequired
                           : null,
@@ -1139,6 +1162,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                           JobPortal.glints,
                           JobPortal.kalibrr,
                           JobPortal.dealls,
+                          JobPortal.magangHub,
+                          JobPortal.jobFair,
                           JobPortal.referral,
                         ];
 
@@ -1658,13 +1683,138 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide(
-                color: ThemeManager.isMonochrome
-                    ? (isDark ? Colors.white : const Color(0xFF18181B))
-                    : AppColors.pastelLime,
+                color: Theme.of(context).colorScheme.primary,
                 width: 1.5,
               ),
             ),
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompanyLogo() {
+    final id = LanguageManager.isIndonesian;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _companyController,
+      builder: (context, value, _) {
+        final existing = _previousCompanies[companyKey(value.text)];
+        final logo = _companyLogo;
+        return Row(
+          children: [
+            if (logo != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.memory(logo, width: 36, height: 36, fit: BoxFit.contain),
+              )
+            else if (existing != null)
+              CompanyAvatar(existing, size: 36)
+            else
+              const SizedBox(
+                width: 36, height: 36,
+                child: Icon(CupertinoIcons.photo, size: 18),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextButton(
+                style: TextButton.styleFrom(alignment: AlignmentDirectional.centerStart),
+                onPressed: _isLoading ? null : () async {
+                  FocusScope.of(context).unfocus();
+                  final picked = await CompanyLogoPicker.show(context);
+                  if (mounted && picked != null) setState(() => _companyLogo = picked);
+                },
+                child: Text(logo != null || existing != null
+                    ? (id ? 'Pilih logo perusahaan' : 'Choose company logo')
+                    : (id ? 'Tambah logo perusahaan' : 'Add company logo')),
+              ),
+            ),
+            if (logo != null)
+              IconButton(
+                tooltip: id ? 'Batalkan perubahan logo' : 'Undo logo change',
+                onPressed: _isLoading ? null : () => setState(() => _companyLogo = null),
+                icon: const Icon(CupertinoIcons.xmark_circle, size: 19),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildHistoryField({
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required String label,
+    required String hint,
+    required IconData icon,
+    required bool isDark,
+    required List<String> allSuggestions,
+    required Set<String> userHistory,
+    required String? Function(String?) validator,
+    required VoidCallback onSelected,
+    bool prioritizeCompanyRoles = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildTextField(
+          controller: controller,
+          focusNode: focusNode,
+          label: label,
+          hint: hint,
+          icon: icon,
+          isDark: isDark,
+          validator: validator,
+        ),
+        AnimatedBuilder(
+          animation: Listenable.merge([
+            controller,
+            focusNode,
+            if (prioritizeCompanyRoles) _companyController,
+          ]),
+          builder: (context, _) {
+            if (!focusNode.hasFocus) return const SizedBox.shrink();
+            final query = controller.text.trim().toLowerCase();
+            final companyRoles = prioritizeCompanyRoles
+                ? _rolesByCompany[companyKey(_companyController.text)] ?? const <String>{}
+                : const <String>{};
+            final seen = <String>{};
+            final options = <String>[
+              ...companyRoles,
+              ...userHistory,
+              if (query.isNotEmpty) ...allSuggestions,
+            ].where((option) {
+              final normalized = option.trim().toLowerCase();
+              return normalized != query && normalized.contains(query) && seen.add(normalized);
+            }).take(4).toList();
+            if (options.isEmpty) return const SizedBox.shrink();
+
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Column(
+                children: [
+                  for (final option in options)
+                    ListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                      leading: Icon(
+                        userHistory.contains(option) ? CupertinoIcons.clock : icon,
+                        size: 16,
+                      ),
+                      title: Text(option, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onTap: () {
+                        controller.value = TextEditingValue(
+                          text: option,
+                          selection: TextSelection.collapsed(offset: option.length),
+                        );
+                        HapticFeedback.selectionClick();
+                        onSelected();
+                      },
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       ],
     );
@@ -1766,7 +1916,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                                           : icon,
                                       size: 15,
                                       color: isRecent
-                                          ? AppColors.primary
+                                          ? (isDark ? AppColors.primary : const Color(0xFF18181B))
                                           : (isDark
                                               ? AppColors.textHintDark
                                               : AppColors.textHint),
@@ -1791,8 +1941,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 6, vertical: 2),
                                         decoration: BoxDecoration(
-                                          color: AppColors.primary
-                                              .withValues(alpha: 0.15),
+                                          color: isDark ? AppColors.primary.withValues(alpha: 0.15) : const Color(0xFFF4F4F5),
                                           borderRadius:
                                               BorderRadius.circular(6),
                                         ),
@@ -1800,10 +1949,10 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                                           LanguageManager.isEnglish
                                               ? 'History'
                                               : 'Riwayat',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 10,
                                             fontWeight: FontWeight.w600,
-                                            color: AppColors.primary,
+                                            color: isDark ? AppColors.primary : const Color(0xFF18181B),
                                           ),
                                         ),
                                       ),
@@ -1870,9 +2019,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: BorderSide(
-                        color: ThemeManager.isMonochrome
-                            ? (isDark ? Colors.white : const Color(0xFF18181B))
-                            : AppColors.pastelLime,
+                        color: Theme.of(context).colorScheme.primary,
                         width: 1.5,
                       ),
                     ),
@@ -1888,6 +2035,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
 
   Widget _buildTextField({
     required TextEditingController controller,
+    FocusNode? focusNode,
     required String label,
     required String hint,
     required IconData icon,
@@ -1910,6 +2058,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         const SizedBox(height: 6),
         TextFormField(
           controller: controller,
+          focusNode: focusNode,
           validator: validator,
           keyboardType: effectiveKeyboardType,
           textInputAction: effectiveAction,
@@ -1955,9 +2104,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide(
-                color: ThemeManager.isMonochrome
-                    ? (isDark ? Colors.white : const Color(0xFF18181B))
-                    : AppColors.pastelLime,
+                color: Theme.of(context).colorScheme.primary,
                 width: 1.5,
               ),
             ),
@@ -2046,6 +2193,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         return CupertinoIcons.compass_fill;
       case JobPortal.dealls:
         return CupertinoIcons.star_fill;
+      case JobPortal.magangHub:
+        return CupertinoIcons.rosette;
       case JobPortal.techInAsia:
         return CupertinoIcons.bolt_fill;
       case JobPortal.referral:

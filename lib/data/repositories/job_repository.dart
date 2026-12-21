@@ -16,6 +16,7 @@ abstract class JobRepository {
   Future<List<JobApplication>> getApplications({bool forceRefresh = false});
   Future<JobApplication> createApplication(JobApplication application);
   Future<JobApplication> updateApplication(JobApplication application);
+  Future<void> renameCompany(List<JobApplication> roles,String name);
   Future<void> deleteApplication(String id);
   Future<void> toggleFavorite(String id);
 

@@ -330,6 +330,16 @@ class MockJobRepository implements JobRepository {
   }
 
   @override
+  Future<void> renameCompany(List<JobApplication> roles,String name) async {
+    final ids=roles.map((app)=>app.id).toSet();
+    if(ids.isEmpty || name.trim().isEmpty) throw ArgumentError('Missing company');
+    for(int i=0;i<_applications.length;i++){
+      if(ids.contains(_applications[i].id)) _applications[i]=_applications[i].copyWith(companyName:name.trim());
+    }
+    notifyDataChanged();
+  }
+
+  @override
   Future<void> deleteApplication(String id) async {
     _applications.removeWhere((a) => a.id == id);
     _logs.removeWhere((l) => l.applicationId == id);

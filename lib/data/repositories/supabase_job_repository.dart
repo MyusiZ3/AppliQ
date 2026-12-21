@@ -423,6 +423,27 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
+  Future<void> renameCompany(List<JobApplication> roles,String name) async {
+    final ids=roles.map((app)=>app.id).toSet();
+    if(ids.isEmpty || name.trim().isEmpty) throw ArgumentError('Missing company');
+    final userId=_supabase.auth.currentUser!.id;
+    final updated=await _supabase.from('job_applications')
+        .update({'company_name':name.trim(),'updated_at':DateTime.now().toUtc().toIso8601String()})
+        .eq('user_id',userId).inFilter('id',ids.toList()).select('id');
+    if(updated.length!=ids.length) throw StateError('Company data changed');
+    final apps=_cachedApplications;
+    if(apps!=null){
+      for(int i=0;i<apps.length;i++){
+        if(ids.contains(apps[i].id)) apps[i]=apps[i].copyWith(companyName:name.trim());
+      }
+      await LocalCacheService.saveApplications(userId,apps);
+      await BackgroundNotificationService.sync();
+    }
+    _cachedStats=null;
+    notifyDataChanged();
+  }
+
+  @override
   Future<void> deleteApplication(String id) async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) return;

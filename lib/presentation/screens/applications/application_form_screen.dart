@@ -19,6 +19,7 @@ import '../../../utils/ui_helper.dart';
 import '../../widgets/company_editor.dart';
 import '../../widgets/notched_pill_card.dart';
 import '../../widgets/job_description_parser_sheet.dart';
+import 'cv_attachment.dart';
 
 class ApplicationFormScreen extends StatefulWidget {
   final JobRepository repository;
@@ -59,6 +60,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   late DateTime _appliedDate;
   String? _cvFileName;
   String? _cvFileUrl;
+  String? _pendingDriveDelete;
   bool _isUploadingDrive = false;
   bool _isLoading = false;
   bool _showAllPortals = false;
@@ -516,6 +518,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         positionTitle: position,
       );
 
+      if (!mounted) return;
       if (uploadResult != null) {
         setState(() {
           _cvFileName = uploadResult['fileName'];
@@ -570,12 +573,24 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       ),
     );
 
-    if (action == null) return;
+    if (action == null || !mounted) return;
 
     if (action == 'delete_drive' && _cvFileUrl != null) {
+      if (_cvFileUrl == widget.applicationToEdit?.cvFileUrl) {
+        setState(() {
+          _pendingDriveDelete = _cvFileUrl;
+          _cvFileName = null;
+          _cvFileUrl = null;
+        });
+        UIHelper.showInfoSnackBar(context, isEn
+            ? 'The CV will be deleted from Drive when you save.'
+            : 'CV akan dihapus dari Drive saat kamu menyimpan perubahan.');
+        return;
+      }
       setState(() => _isUploadingDrive = true);
       try {
-        await GoogleDriveService.deleteDocument(_cvFileUrl!);
+        final deleted = await GoogleDriveService.deleteDocument(_cvFileUrl!);
+        if (!deleted) throw Exception(isEn ? 'Invalid Drive link.' : 'Tautan Drive tidak valid.');
         if (mounted) {
           setState(() {
             _cvFileName = null;
@@ -602,21 +617,27 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   }
 
   Future<void> _saveApplication() async {
+    if (_isLoading || _isUploadingDrive) return;
     if (!_formKey.currentState!.validate()) return;
 
     HapticFeedback.mediumImpact();
     setState(() => _isLoading = true);
 
     try {
-      final isEditing = widget.applicationToEdit != null;
-      final rawExpectation =
-          _salaryExpectationController.text.replaceAll(RegExp(r'[^\d]'), '');
-      final rawOffered =
-          _salaryOfferedController.text.replaceAll(RegExp(r'[^\d]'), '');
+      final original = widget.applicationToEdit;
+      double? salary(String text, double? previous) {
+        final amount = double.tryParse(text.replaceAll(RegExp(r'[^\d]'), ''));
+        // The form displays whole rupiah. Preserve untouched fractional values.
+        return previous != null && amount == previous.round() ? previous : amount;
+      }
 
-      final application = JobApplication(
-        id: isEditing ? widget.applicationToEdit!.id : '',
-        userId: isEditing ? widget.applicationToEdit!.userId : '',
+      final hasCustomPortal = _jobPortal == JobPortal.lainnya ||
+          _jobPortal == JobPortal.referral ||
+          _jobPortal == JobPortal.directEmail;
+      final customPortal = _portalCustomController.text.trim();
+      var application = JobApplication(
+        id: original?.id ?? '',
+        userId: original?.userId ?? '',
         companyName: _companyController.text.trim(),
         positionTitle: _positionController.text.trim(),
         location: _locationController.text.trim().isEmpty
@@ -625,36 +646,39 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         employmentType: _employmentType,
         workSystem: _workSystem,
         jobPortal: _jobPortal,
-        jobPortalCustom: (_jobPortal == JobPortal.lainnya ||
-                    _jobPortal == JobPortal.referral ||
-                    _jobPortal == JobPortal.directEmail) &&
-                _portalCustomController.text.trim().isNotEmpty
-            ? _portalCustomController.text.trim()
-            : null,
+        jobPortalCustom: hasCustomPortal
+            ? (customPortal.isEmpty ? null : customPortal)
+            : (original?.jobPortal == _jobPortal ? original?.jobPortalCustom : null),
         jobUrl: _urlController.text.trim().isEmpty
             ? null
             : _urlController.text.trim(),
         status: _status,
         appliedDate: _appliedDate,
-        salaryExpectation:
-            rawExpectation.isNotEmpty ? double.tryParse(rawExpectation) : null,
-        salaryOffered:
-            rawOffered.isNotEmpty ? double.tryParse(rawOffered) : null,
+        salaryExpectation: salary(
+            _salaryExpectationController.text, original?.salaryExpectation),
+        salaryOffered: salary(_salaryOfferedController.text, original?.salaryOffered),
         notes: _notesController.text.trim().isEmpty
             ? null
             : _notesController.text.trim(),
         cvFileName: _cvFileName,
         cvFileUrl: _cvFileUrl,
-        isFavorite: widget.applicationToEdit?.isFavorite ?? false,
-        reachedStages:
-            widget.applicationToEdit?.reachedStages ?? const ['applied'],
+        isFavorite: original?.isFavorite ?? false,
+        reachedStages: original?.reachedStages ?? const ['applied'],
       );
 
-      if (isEditing) {
-        await widget.repository.updateApplication(application);
+      if (original != null) {
+        application = await widget.repository.updateApplication(
+          application,
+          original: original,
+        );
         _isSaved = true;
-        await LocalCacheService.clearFormDraft();
-        if (mounted) {
+        final oldCv = _pendingDriveDelete;
+        if (oldCv != null && application.cvFileUrl != oldCv &&
+            (application.cvFileUrl == null ||
+                GoogleDriveService.extractFileId(application.cvFileUrl!) !=
+                    GoogleDriveService.extractFileId(oldCv))) {
+          await deleteDetachedCv(oldCv);
+        } else if (mounted) {
           UIHelper.showSuccessSnackBar(context, AppStrings.successUpdated);
         }
       } else {
@@ -687,7 +711,9 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         }
       }
 
-      if (_status == ApplicationStatus.accepted) {
+      if (application.status == ApplicationStatus.accepted &&
+          original?.status != ApplicationStatus.accepted &&
+          _status == ApplicationStatus.accepted) {
         try {
           final resume = await widget.repository.getUserResume();
           final formattedP =
@@ -831,7 +857,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
               ),
             ),
             child: ElevatedButton(
-              onPressed: _isLoading ? null : _saveApplication,
+              onPressed: _isLoading || _isUploadingDrive ? null : _saveApplication,
               style: ElevatedButton.styleFrom(
                 backgroundColor: isMonochrome
                     ? (isDark ? Colors.white : const Color(0xFF18181B))
@@ -1422,7 +1448,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    if (_cvFileName != null && _cvFileName!.isNotEmpty) ...[
+                    if ((_cvFileName?.isNotEmpty ?? false) ||
+                        (_cvFileUrl?.isNotEmpty ?? false)) ...[
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 12),
@@ -1454,7 +1481,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _cvFileName!,
+                                    (_cvFileName?.isNotEmpty ?? false) ? _cvFileName! : 'CV',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -1493,7 +1520,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                                     size: 15, color: Color(0xFFEF4444)),
                                 tooltip: AppStrings.delete,
                                 padding: EdgeInsets.zero,
-                                onPressed: _isUploadingDrive
+                                onPressed: _isUploadingDrive || _isLoading
                                     ? null
                                     : _handleDeleteCvAttachment,
                               ),
@@ -1507,7 +1534,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                         height: 46,
                         child: OutlinedButton(
                           onPressed:
-                              _isUploadingDrive ? null : _handleDriveUpload,
+                              _isUploadingDrive || _isLoading ? null : _handleDriveUpload,
                           style: OutlinedButton.styleFrom(
                             side: BorderSide(
                               color: isDark

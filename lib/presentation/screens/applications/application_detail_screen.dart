@@ -11,7 +11,6 @@ import '../../../data/models/application_log.dart';
 import '../../../data/models/job_application.dart';
 import '../../../data/models/user_resume.dart';
 import '../../../data/repositories/job_repository.dart';
-import '../../../services/google_drive_service.dart';
 import '../../../utils/language_manager.dart';
 import '../../../utils/theme_manager.dart';
 import '../../../utils/ui_helper.dart';
@@ -23,6 +22,7 @@ import '../../../core/utils/calendar_helper.dart';
 import '../../../core/utils/network_helper.dart';
 import '../profile/document_preview_screen.dart';
 import 'application_form_screen.dart';
+import 'cv_attachment.dart';
 
 class ApplicationDetailScreen extends StatefulWidget {
   final String applicationId;
@@ -433,15 +433,15 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                         currentStatus = ApplicationStatus.applied;
                       }
 
-                      final updated = _application!.copyWith(
+                      final original = _application!;
+                      final updated = original.copyWith(
                         reachedStages: selected.toList(),
                         status: currentStatus,
                       );
-                      setState(() => _application = updated);
 
                       try {
                         final saved = await widget.repository
-                            .updateApplicationStatus(updated);
+                            .updateApplication(updated, original: original);
                         if (mounted) {
                           setState(() => _application = saved);
                           UIHelper.showSuccessSnackBar(
@@ -450,7 +450,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                           );
                         }
                       } catch (e) {
-                        if (mounted) await UIHelper.showStatusWriteError(context, e);
+                        if (mounted) await UIHelper.showApplicationWriteError(context, e);
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -508,7 +508,10 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
     });
 
     try {
-      final saved = await widget.repository.updateApplicationStatus(updated);
+      final saved = await widget.repository.updateApplication(
+        updated,
+        original: prevApp,
+      );
       if (mounted) {
         setState(() {
           _application = saved;
@@ -526,7 +529,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _application = prevApp);
-        await UIHelper.showStatusWriteError(context, e);
+        await UIHelper.showApplicationWriteError(context, e);
       }
     }
   }
@@ -814,7 +817,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
     });
 
     try {
-      await widget.repository.updateApplicationLog(updated);
+      await widget.repository.updateApplicationLog(updated, original: log);
       if (mounted) {
         UIHelper.showSuccessSnackBar(
           context,
@@ -1050,6 +1053,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
         TextEditingController(text: logToEdit?.notes ?? '');
     DateTime scheduledDate = logToEdit?.scheduledAt ??
         DateTime.now().add(const Duration(days: 1));
+    bool hasSchedule = logToEdit == null || logToEdit.scheduledAt != null;
     String selectedResult = logToEdit?.result ?? 'Waiting';
     bool isSubmitting = false;
 
@@ -1185,12 +1189,15 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
 
                                         try {
                                           if (isEditing) {
-                                            final updatedLog =
-                                                logToEdit.copyWith(
+                                            final updatedLog = ApplicationLog(
+                                              id: logToEdit.id,
+                                              applicationId: logToEdit.applicationId,
+                                              userId: logToEdit.userId,
+                                              createdAt: logToEdit.createdAt,
                                               stageName: stageNameController
                                                   .text
                                                   .trim(),
-                                              scheduledAt: scheduledDate,
+                                              scheduledAt: hasSchedule ? scheduledDate : null,
                                               interviewerName:
                                                   interviewerController
                                                           .text
@@ -1217,7 +1224,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                             );
                                             await widget.repository
                                                 .updateApplicationLog(
-                                                    updatedLog);
+                                                  updatedLog,
+                                                  original: logToEdit,
+                                                );
                                             if (context.mounted) {
                                               Navigator.of(context).pop();
                                               UIHelper.showSuccessSnackBar(
@@ -1557,6 +1566,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                       );
                                       if (pickedTime != null) {
                                         setSheetState(() {
+                                          hasSchedule = true;
                                           scheduledDate = DateTime(
                                             pickedDate.year,
                                             pickedDate.month,
@@ -1580,7 +1590,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                             MainAxisAlignment.spaceBetween,
                                         children: [
                                           Text(
-                                            DateFormat('dd MMM yyyy, HH:mm').format(scheduledDate),
+                                            hasSchedule
+                                                ? DateFormat('dd MMM yyyy, HH:mm').format(scheduledDate)
+                                                : (LanguageManager.isEnglish ? 'Unscheduled' : 'Belum dijadwalkan'),
                                             style: TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w600,
@@ -1832,7 +1844,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
 
   Future<void> _handleDeleteCvAttachment() async {
     final app = _application;
-    if (app == null || app.cvFileUrl == null) return;
+    if (app == null || (app.cvFileUrl == null && app.cvFileName == null)) return;
 
     HapticFeedback.lightImpact();
 
@@ -1860,29 +1872,18 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
       ),
     );
 
-    if (action == null) return;
+    if (action == null || !mounted) return;
 
     try {
-      if (action == 'delete_drive') {
-        await GoogleDriveService.deleteDocument(app.cvFileUrl!);
-      }
-
-      final updatedApp = app.copyWith(
-        clearCvFile: true,
+      final saved = await widget.repository.updateApplication(
+        app.copyWith(clearCvFile: true),
+        original: app,
       );
-
-      await widget.repository.updateApplication(updatedApp);
-
-      if (mounted) {
-        setState(() {
-          _application = updatedApp;
-        });
-        UIHelper.showSuccessSnackBar(
-          context,
-          action == 'delete_drive'
-              ? AppStrings.fileDeletedDrive
-              : AppStrings.attachmentDetached,
-        );
+      if (mounted) setState(() => _application = saved);
+      if (action == 'delete_drive' && saved.cvFileUrl == null) {
+        await deleteDetachedCv(app.cvFileUrl!);
+      } else if (mounted) {
+        UIHelper.showSuccessSnackBar(context, AppStrings.attachmentDetached);
       }
     } catch (e) {
       if (mounted) UIHelper.handleError(context, e);
@@ -2452,7 +2453,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                if (app.cvFileName != null && app.cvFileName!.isNotEmpty) ...[
+                if ((app.cvFileName?.isNotEmpty ?? false) ||
+                    (app.cvFileUrl?.isNotEmpty ?? false)) ...[
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -2480,7 +2482,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                app.cvFileName!,
+                                (app.cvFileName?.isNotEmpty ?? false) ? app.cvFileName! : 'CV',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -2520,21 +2522,21 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444).withValues(alpha: isDark ? 0.2 : 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: IconButton(
-                              icon: const Icon(CupertinoIcons.trash, size: 15, color: Color(0xFFEF4444)),
-                              tooltip: AppStrings.delete,
-                              padding: EdgeInsets.zero,
-                              onPressed: _handleDeleteCvAttachment,
-                            ),
-                          ),
                         ],
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444).withValues(alpha: isDark ? 0.2 : 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: IconButton(
+                            icon: const Icon(CupertinoIcons.trash, size: 15, color: Color(0xFFEF4444)),
+                            tooltip: AppStrings.delete,
+                            padding: EdgeInsets.zero,
+                            onPressed: _handleDeleteCvAttachment,
+                          ),
+                        ),
                       ],
                     ),
                   ),

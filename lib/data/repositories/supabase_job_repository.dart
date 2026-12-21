@@ -12,6 +12,7 @@ import '../models/user_profile.dart';
 import '../models/user_resume.dart';
 import '../../core/utils/network_helper.dart';
 import '../../services/local_cache_service.dart';
+import 'application_patch.dart';
 import 'job_repository.dart';
 
 class SupabaseJobRepository implements JobRepository {
@@ -370,88 +371,39 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
-  Future<JobApplication> updateApplicationStatus(JobApplication application) {
-    return _persistApplicationUpdate(application, {
-      'status': application.status.label,
-      'reached_stages': _applicationStages(application),
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }, diagnoseStatus: true);
-  }
-
-  List<String> _applicationStages(JobApplication application) => {
-        ...application.reachedStages,
-        'applied',
-        application.status.name.toLowerCase(),
-      }.toList();
-
-  @override
-  Future<JobApplication> updateApplication(JobApplication application) async {
-    final updateData = <String, dynamic>{
-      'company_name': application.companyName,
-      'position_title': application.positionTitle,
-      'location': application.location,
-      'employment_type': application.employmentType.label,
-      'work_system': application.workSystem.label,
-      'job_portal': application.jobPortal.label,
-      'job_portal_custom': application.jobPortalCustom,
-      'job_url': application.jobUrl,
-      'status': application.status.label,
-      'applied_date': application.appliedDate.toIso8601String().split('T')[0],
-      'salary_expectation': application.salaryExpectation,
-      'salary_offered': application.salaryOffered,
-      'notes': application.notes,
-      'cv_file_url': application.cvFileUrl,
-      'cv_file_name': application.cvFileName,
-      'is_favorite': application.isFavorite,
-      'reached_stages': _applicationStages(application),
-      'updated_at': DateTime.now().toIso8601String(),
-    };
-
-    return _persistApplicationUpdate(application, updateData);
-  }
-
-  Future<JobApplication> _persistApplicationUpdate(
-    JobApplication application,
-    Map<String, dynamic> updateData, {
-    bool diagnoseStatus = false,
+  Future<JobApplication> updateApplication(
+    JobApplication application, {
+    required JobApplication original,
   }) async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) throw Exception('Pengguna belum terautentikasi');
 
-    Map<String, dynamic> attemptedData = updateData;
-    final Map<String, dynamic> response;
-    try {
-      response = await _writeApplication(
+    final patch = application.changesFrom(original);
+    if (patch.isEmpty) return original;
+    final response = await _diagnosePatch(
+      'job_applications',
+      patch,
+      () => _writeApplication(
         application,
-        updateData,
-        (data) {
-          attemptedData = data;
-          return _supabase
-              .from('job_applications')
-              .update(data)
-              .eq('id', application.id)
-              .eq('user_id', userId)
-              .select()
-              .single();
-        },
-      );
-    } on PostgrestException catch (error) {
-      if (!diagnoseStatus) rethrow;
-      throw ApplicationStatusWriteException(
-        code: error.code,
-        message: error.message,
-        details: error.details?.toString(),
-        hint: error.hint,
-        payload: jsonEncode({
-          for (final field in ['status', 'reached_stages', 'updated_at'])
-            if (attemptedData.containsKey(field)) field: attemptedData[field],
-        }),
-      );
-    }
+        patch,
+        (data) => _supabase
+            .from('job_applications')
+            .update(data)
+            .eq('id', application.id)
+            .eq('user_id', userId)
+            .select()
+            .single(),
+        isUpdate: true,
+      ),
+    );
     final saved = JobApplication.fromJson(response);
     final result = response.containsKey('reached_stages')
         ? saved
-        : saved.copyWith(reachedStages: _applicationStages(application));
+        : saved.copyWith(reachedStages: {
+            ...application.reachedStages,
+            'applied',
+            saved.status.name.toLowerCase(),
+          }.toList());
 
     // Update local & disk cache directly
     if (_cachedApplications != null) {
@@ -474,10 +426,30 @@ class SupabaseJobRepository implements JobRepository {
     final ids=roles.map((app)=>app.id).toSet();
     if(ids.isEmpty || name.trim().isEmpty) throw ArgumentError('Missing company');
     final userId=_supabase.auth.currentUser!.id;
-    final updated=await _supabase.from('job_applications')
-        .update({'company_name':name.trim(),'updated_at':DateTime.now().toUtc().toIso8601String()})
-        .eq('user_id',userId).inFilter('id',ids.toList()).select('id');
-    if(updated.length!=ids.length) throw StateError('Company data changed');
+    final patch = {
+      'company_name': name.trim(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    final updated = await _diagnosePatch<List<Map<String, dynamic>>>(
+      'job_applications',
+      patch,
+      () => _supabase
+          .from('job_applications')
+          .update(patch)
+          .eq('user_id', userId)
+          .inFilter('id', ids.toList())
+          .select('id'),
+    );
+    if (updated.length != ids.length) {
+      throw ApplicationWriteException(
+        table: 'job_applications',
+        code: 'ROW_COUNT_MISMATCH',
+        message: 'Some applications could not be renamed.',
+        details: 'Expected ${ids.length} rows, updated ${updated.length}.',
+        hint: 'Refresh your applications before retrying.',
+        payload: jsonEncode({'company_name': '[text]', 'updated_at': patch['updated_at']}),
+      );
+    }
     final apps=_cachedApplications;
     if(apps!=null){
       for(int i=0;i<apps.length;i++){
@@ -515,14 +487,96 @@ class SupabaseJobRepository implements JobRepository {
 
   final Set<String> _inFlightFavoriteToggles = {};
 
+  // The fallback writer updates this request-local map in place, so a
+  // rejection describes exactly the columns in the final attempted PATCH.
+  Future<T> _diagnosePatch<T>(
+    String table,
+    Map<String, dynamic> patch,
+    Future<T> Function() write,
+  ) async {
+    try {
+      return await write();
+    } on PostgrestException catch (error) {
+      const publicFields = {
+        'status', 'updated_at', 'work_system', 'employment_type', 'job_portal',
+      };
+      final safePayload = <String, dynamic>{};
+      final privateValues = <String>{};
+      for (final entry in patch.entries) {
+        final value = entry.value;
+        if (value == null || publicFields.contains(entry.key)) {
+          safePayload[entry.key] = value;
+        } else if (value is List) {
+          safePayload[entry.key] = '[list]';
+        } else {
+          safePayload[entry.key] = value is num
+              ? '[number]'
+              : value is bool ? '[boolean]' : '[text]';
+          if (value is! bool && value.toString().isNotEmpty) {
+            privateValues.add(value.toString());
+            if (value is double && value.isFinite) {
+              privateValues.add(value.truncate().toString());
+            }
+          }
+        }
+      }
+      String? sanitize(String? text) {
+        if (text == null) return null;
+        if (RegExp(r'(failing|violating) row|row contains',
+                caseSensitive: false)
+            .hasMatch(text)) {
+          return '[row data hidden]';
+        }
+        var clean = text
+            .replaceAllMapped(
+              RegExp(r'(Key \([^)]+\)=)\([^\n]*\)', caseSensitive: false),
+              (match) => '${match[1]}([hidden])',
+            )
+            .replaceAll(
+              RegExp(
+                r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b',
+                caseSensitive: false,
+              ),
+              '[id hidden]',
+            )
+            .replaceAll(
+              RegExp(r'\b[^\s@]+@[^\s@]+\.[^\s@]+\b'),
+              '[email hidden]',
+            );
+        clean = clean.replaceAll(RegExp(r'https?://[^\s]+'), '[link hidden]');
+        for (final value in privateValues) {
+          // A short note like "a" should not corrupt every word in the report.
+          if (value.length < 4) {
+            final token = RegExp(
+              r'(^|\W)' + RegExp.escape(value) + r'(?=\W|$)',
+            );
+            clean = clean.replaceAllMapped(token, (m) => '${m[1]}[hidden]');
+          } else {
+            clean = clean.replaceAll(value, '[hidden]');
+          }
+        }
+        return clean;
+      }
+
+      throw ApplicationWriteException(
+        table: table,
+        code: error.code,
+        message: sanitize(error.message)!,
+        details: sanitize(error.details?.toString()),
+        hint: sanitize(error.hint),
+        payload: jsonEncode(safePayload),
+      );
+    }
+  }
+
   // Retry only the field reported by PostgreSQL. Older deployments may
   // lack an optional column or use different spellings for enum values.
   Future<T> _writeApplication<T>(
     JobApplication application,
-    Map<String, dynamic> values,
-    Future<T> Function(Map<String, dynamic>) write,
-  ) async {
-    final data = Map<String, dynamic>.of(values);
+    Map<String, dynamic> data,
+    Future<T> Function(Map<String, dynamic>) write, {
+    bool isUpdate = false,
+  }) async {
     final legacyStatuses = ['No response', 'no_response', 'noresponse'].iterator;
     while (true) {
       try {
@@ -537,13 +591,17 @@ class SupabaseJobRepository implements JobRepository {
                         message.contains('"$column"')),
               )
               .firstOrNull;
-          if (missing != null) {
+          // Never report success by dropping an explicitly edited field.
+          if (missing != null &&
+              (!isUpdate ||
+                  (missing == 'reached_stages' && data.containsKey('status')))) {
             data.remove(missing);
             continue;
           }
         }
         if (error.code == '22P02') {
-          if (message.contains('application_status_type') &&
+          if (data.containsKey('status') &&
+              message.contains('application_status_type') &&
               application.status == ApplicationStatus.noResponse &&
               legacyStatuses.moveNext()) {
             data['status'] = legacyStatuses.current;
@@ -591,17 +649,23 @@ class SupabaseJobRepository implements JobRepository {
           currentRes?['is_favorite'] == 1;
       final bool newFavorite = !currentFav;
 
-      // 2. Persist directly to Supabase with user_id filter (defense-in-depth)
-      await _supabase
-          .from('job_applications')
-          .update({
-            'is_favorite': newFavorite,
-            'updated_at': DateTime.now().toIso8601String(),
-          })
-          .eq('id', id)
-          .eq('user_id', userId);
+      final patch = {
+        'is_favorite': newFavorite,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      await _diagnosePatch(
+        'job_applications',
+        patch,
+        () => _supabase
+            .from('job_applications')
+            .update(patch)
+            .eq('id', id)
+            .eq('user_id', userId)
+            .select('id')
+            .single(),
+      );
 
-      // 3. Update memory cache if present
+      // Update memory cache if present
       if (_cachedApplications != null) {
         final freshIndex = _cachedApplications!.indexWhere((a) => a.id == id);
         if (freshIndex != -1) {
@@ -617,9 +681,6 @@ class SupabaseJobRepository implements JobRepository {
         }
       }
       notifyDataChanged();
-    } catch (e) {
-      debugPrint('Error in toggleFavorite: $e');
-      rethrow;
     } finally {
       _inFlightFavoriteToggles.remove(id);
     }
@@ -784,28 +845,27 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
-  Future<ApplicationLog> updateApplicationLog(ApplicationLog log) async {
+  Future<ApplicationLog> updateApplicationLog(
+    ApplicationLog log, {
+    required ApplicationLog original,
+  }) async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) throw Exception('Pengguna belum terautentikasi');
 
-    final updateData = <String, dynamic>{
-      'stage_name': log.stageName,
-      'scheduled_at': log.scheduledAt?.toUtc().toIso8601String(),
-      'interviewer_name': log.interviewerName,
-      'meeting_link': log.meetingLink,
-      'notes': log.notes,
-      'result': log.result,
-    };
-
-    final response = await _supabase
-        .from('application_logs')
-        .update(updateData)
-        .eq('id', log.id)
-        .eq('user_id', userId)
-        .select()
-        .maybeSingle();
-
-    final result = response != null ? ApplicationLog.fromJson(response) : log;
+    final patch = log.changesFrom(original);
+    if (patch.isEmpty) return original;
+    final response = await _diagnosePatch(
+      'application_logs',
+      patch,
+      () => _supabase
+          .from('application_logs')
+          .update(patch)
+          .eq('id', log.id)
+          .eq('user_id', userId)
+          .select()
+          .single(),
+    );
+    final result = ApplicationLog.fromJson(response);
     await _persistAgenda(userId, saved: result);
     notifyDataChanged();
     return result;

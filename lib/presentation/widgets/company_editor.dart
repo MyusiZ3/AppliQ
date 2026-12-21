@@ -9,6 +9,7 @@ import '../../data/repositories/job_repository.dart';
 import '../../services/company_logo_service.dart';
 import '../../services/public_download.dart';
 import '../../utils/language_manager.dart';
+import '../../utils/ui_helper.dart';
 import 'sheet_header.dart';
 
 class CompanyAvatar extends StatelessWidget {
@@ -331,11 +332,16 @@ class _CompanyEditorState extends State<CompanyEditor> {
         await CompanyLogoService.save(user, app.companyName, next, logo);
       }
       if (mounted) Navigator.pop(context);
+    } on ApplicationWriteException catch (e) {
+      if (mounted) await UIHelper.showApplicationWriteError(context, e);
     } catch (_) {
       if (renamed) {
         try {
           await repo.renameCompany(widget.roles, app.companyName);
-        } catch (_) {
+        } catch (e) {
+          if (mounted && e is ApplicationWriteException) {
+            await UIHelper.showApplicationWriteError(context, e);
+          }
           error = id
               ? 'Nama berubah, logo gagal disimpan. Muat ulang data.'
               : 'Name changed but logo failed. Refresh your data.';

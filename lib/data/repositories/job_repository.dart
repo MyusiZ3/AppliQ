@@ -15,8 +15,10 @@ abstract class JobRepository {
   // Applications
   Future<List<JobApplication>> getApplications({bool forceRefresh = false});
   Future<JobApplication> createApplication(JobApplication application);
-  Future<JobApplication> updateApplication(JobApplication application);
-  Future<JobApplication> updateApplicationStatus(JobApplication application);
+  Future<JobApplication> updateApplication(
+    JobApplication application, {
+    required JobApplication original,
+  });
   Future<void> renameCompany(List<JobApplication> roles,String name);
   Future<void> deleteApplication(String id);
   Future<void> toggleFavorite(String id);
@@ -25,7 +27,10 @@ abstract class JobRepository {
   Future<List<ApplicationLog>> getApplicationLogs(String applicationId, {bool forceRefresh = false});
   Future<List<ApplicationLog>> getAllApplicationLogs({bool forceRefresh = false});
   Future<ApplicationLog> createApplicationLog(ApplicationLog log);
-  Future<ApplicationLog> updateApplicationLog(ApplicationLog log);
+  Future<ApplicationLog> updateApplicationLog(
+    ApplicationLog log, {
+    required ApplicationLog original,
+  });
   Future<void> deleteApplicationLog(String id);
 
   // Stats / Dashboard
@@ -40,9 +45,10 @@ abstract class JobRepository {
   void notifyDataChanged();
 }
 
-/// Details from a rejected status write, without application or account IDs.
-class ApplicationStatusWriteException implements Exception {
-  const ApplicationStatusWriteException({
+/// Details from a rejected edit, without the row filters or raw form data.
+class ApplicationWriteException implements Exception {
+  const ApplicationWriteException({
+    required this.table,
     required this.code,
     required this.message,
     required this.details,
@@ -50,6 +56,7 @@ class ApplicationStatusWriteException implements Exception {
     required this.payload,
   });
 
+  final String table;
   final String? code;
   final String message;
   final String? details;

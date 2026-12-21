@@ -319,47 +319,24 @@ class UIHelper {
     return str;
   }
 
-  static Future<void> showStatusWriteError(
+  static Future<void> showApplicationWriteError(
     BuildContext context,
     Object error,
   ) async {
-    if (error is! ApplicationStatusWriteException) {
+    if (error is! ApplicationWriteException) {
       handleError(context, error);
       return;
     }
 
-    String redact(String? value) {
-      final text = value?.trim() ?? '';
-      if (text.isEmpty) return '—';
-      if (RegExp(r'(failing|violating) row|row contains',
-              caseSensitive: false)
-          .hasMatch(text)) {
-        return '[row data hidden]';
-      }
-      return text
-          .replaceAllMapped(
-            RegExp(r'(Key \([^)]+\)=)\([^\n]*\)', caseSensitive: false),
-            (match) => '${match[1]}([hidden])',
-          )
-          .replaceAll(
-            RegExp(
-              r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b',
-              caseSensitive: false,
-            ),
-            '[id hidden]',
-          )
-          .replaceAll(
-            RegExp(r'\b[^\s@]+@[^\s@]+\.[^\s@]+\b'),
-            '[email hidden]',
-          );
-    }
+    String display(String? value) =>
+        value == null || value.trim().isEmpty ? '—' : value.trim();
 
     final report = [
-      'PATCH job_applications',
-      'Code: ${redact(error.code)}',
-      'Message: ${redact(error.message)}',
-      'Details: ${redact(error.details)}',
-      'Hint: ${redact(error.hint)}',
+      'PATCH ${error.table}',
+      'Code: ${display(error.code)}',
+      'Message: ${display(error.message)}',
+      'Details: ${display(error.details)}',
+      'Hint: ${display(error.hint)}',
       'Payload: ${error.payload}',
     ].join('\n');
     if (kDebugMode) debugPrint(report);
@@ -367,7 +344,7 @@ class UIHelper {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(english ? 'Could not save status' : 'Status gagal disimpan'),
+        title: Text(english ? 'Could not save changes' : 'Perubahan gagal disimpan'),
         content: SingleChildScrollView(child: SelectableText(report)),
         actions: [
           TextButton(
@@ -394,6 +371,10 @@ class UIHelper {
   }
 
   static void handleError(BuildContext context, dynamic error) {
+    if (error is ApplicationWriteException) {
+      unawaited(showApplicationWriteError(context, error));
+      return;
+    }
     final message = parseErrorMessage(error);
     showErrorSnackBar(context, message);
   }

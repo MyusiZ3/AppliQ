@@ -5,6 +5,7 @@ import '../models/application_log.dart';
 import '../models/job_application.dart';
 import '../models/user_profile.dart';
 import '../models/user_resume.dart';
+import 'application_patch.dart';
 import 'job_repository.dart';
 
 class MockJobRepository implements JobRepository {
@@ -312,21 +313,18 @@ class MockJobRepository implements JobRepository {
   }
 
   @override
-  Future<JobApplication> updateApplicationStatus(JobApplication application) =>
-      updateApplication(application);
-
-  @override
-  Future<JobApplication> updateApplication(JobApplication application) async {
+  Future<JobApplication> updateApplication(
+    JobApplication application, {
+    required JobApplication original,
+  }) async {
     final index = _applications.indexWhere((a) => a.id == application.id);
     if (index != -1) {
-      final currentStages = Set<String>.from(application.reachedStages);
-      currentStages.add('applied');
-      final cleanStatus = application.status.name.toLowerCase();
-      currentStages.add(cleanStatus);
-      _applications[index] = application.copyWith(
-        reachedStages: currentStages.toList(),
-        updatedAt: DateTime.now(),
-      );
+      final patch = application.changesFrom(original);
+      if (patch.isEmpty) return _applications[index];
+      _applications[index] = JobApplication.fromJson({
+        ..._applications[index].toJson(),
+        ...patch,
+      });
       notifyDataChanged();
       return _applications[index];
     }
@@ -389,12 +387,17 @@ class MockJobRepository implements JobRepository {
   }
 
   @override
-  Future<ApplicationLog> updateApplicationLog(ApplicationLog log) async {
+  Future<ApplicationLog> updateApplicationLog(
+    ApplicationLog log, {
+    required ApplicationLog original,
+  }) async {
     final index = _logs.indexWhere((l) => l.id == log.id);
     if (index != -1) {
-      _logs[index] = log;
+      final patch = log.changesFrom(original);
+      if (patch.isEmpty) return _logs[index];
+      _logs[index] = ApplicationLog.fromJson({..._logs[index].toJson(), ...patch});
       notifyDataChanged();
-      return log;
+      return _logs[index];
     }
     return log;
   }

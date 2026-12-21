@@ -640,7 +640,10 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
     });
 
     try {
-      await widget.repository.updateApplicationStatus(updatedApp);
+      final saved = await widget.repository.updateApplication(
+        updatedApp,
+        original: app,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -654,16 +657,21 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
               label: 'Undo',
               textColor: AppColors.pastelLavender,
               onPressed: () async {
-                final revertedApp =
-                    app.copyWith(status: oldStatus, updatedAt: DateTime.now());
-                setState(() {
-                  final idx =
-                      _applications.indexWhere((a) => a.id == app.id);
-                  if (idx != -1) {
-                    _applications[idx] = revertedApp;
-                  }
-                });
-                await widget.repository.updateApplicationStatus(revertedApp);
+                if (!mounted) return;
+                try {
+                  final reverted = await widget.repository.updateApplication(
+                    saved.copyWith(
+                      status: oldStatus,
+                      reachedStages: app.reachedStages,
+                    ),
+                    original: saved,
+                  );
+                  if (!mounted) return;
+                  final idx = _applications.indexWhere((a) => a.id == app.id);
+                  if (idx != -1) setState(() => _applications[idx] = reverted);
+                } catch (e) {
+                  if (mounted) UIHelper.handleError(context, e);
+                }
               },
             ),
           ),
@@ -671,6 +679,7 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
       }
     } catch (e) {
       // Revert on failure
+      if (!mounted) return;
       setState(() {
         final index = _applications.indexWhere((a) => a.id == app.id);
         if (index != -1) {

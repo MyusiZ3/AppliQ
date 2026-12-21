@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../data/models/application_log.dart';
 import 'package:flutter/widgets.dart';
 import 'package:workmanager/workmanager.dart';
 import '../core/constants/app_enums.dart';
@@ -8,6 +11,7 @@ import 'local_cache_service.dart';
 import 'notification_service.dart';
 
 const String _kBackgroundNotifTaskName = 'appliqBackgroundNotifTask';
+const String _repairTask = 'appliqReminderRepair';
 const String _kBackgroundNotifTaskTag = 'appliq_bg_notif';
 
 /// Top-level callback Workmanager (wajib di luar class & diberi pragma vm:entry-point)
@@ -63,6 +67,7 @@ class BackgroundNotificationService {
         _kBackgroundNotifTaskName,
         tag: _kBackgroundNotifTaskTag,
         frequency: Duration(minutes: effectiveMinutes),
+        initialDelay: const Duration(minutes: 15),
         existingWorkPolicy: ExistingWorkPolicy.keep,
         backoffPolicy: BackoffPolicy.exponential,
         backoffPolicyDelay: const Duration(minutes: 15),
@@ -86,60 +91,199 @@ class BackgroundNotificationService {
     }
   }
 
-  /// Logika utama yang dieksekusi di background isolate:
-  /// 1. Baca snapshot lamaran & jadwal dari LocalCacheService (tanpa butuh jaringan/login ulang).
-  /// 2. Cek lamaran tanpa respon >= 7 hari yang belum di-mark as read, tampilkan notifikasi di jam wajar (08:00-21:00).
-  /// 3. Pastikan jadwal wawancara mendatang tetap terjadwal di AlarmManager.
-  static Future<void> runBackgroundCheck() async {
-    await LanguageManager.init();
-    await NotificationService.instance.init();
-    if (!await NotificationService.instance.isEnabled()) return;
+  // Serialize changes so that a slow sync cannot restore an older schedule.
+  static Future<void> _queue = Future.value();
 
-    final userId = await LocalCacheService.getLastActiveUserId();
-    if (userId == null || userId.isEmpty) return;
-
-    final apps = await LocalCacheService.getApplications(userId) ?? [];
-    final logs = await LocalCacheService.getLogs(userId) ?? [];
-    if (apps.isEmpty) return;
-
-    final now = DateTime.now();
-    final readFollowUpIds =
-        await NotificationService.instance.getReadFollowUpIds();
-
-    // 1. Cek lamaran tanpa respon >= 7 hari yang belum ditandai dibaca
-    final staleApps = apps.where((app) {
-      if (readFollowUpIds.contains(app.id)) return false;
-      if (app.status != ApplicationStatus.applied &&
-          app.status != ApplicationStatus.noResponse) {
-        return false;
+  static Future<void> sync({bool repair = false}) {
+    if (!Platform.isAndroid && !Platform.isIOS) return Future.value();
+    return _queue = _queue.then((_) async {
+      try {
+        await _reconcile(repair: repair && Platform.isAndroid);
+      } catch (error) {
+        debugPrint('Reminder sync: $error');
+        if (!Platform.isAndroid) return;
+        // The user may close the app immediately after saving an agenda.
+        try {
+          if (!_isInitialized) await init();
+          await Workmanager().registerOneOffTask(
+            _repairTask,
+            _kBackgroundNotifTaskName,
+            tag: _kBackgroundNotifTaskTag,
+            initialDelay: const Duration(minutes: 1),
+            existingWorkPolicy: ExistingWorkPolicy.keep,
+            backoffPolicy: BackoffPolicy.exponential,
+            backoffPolicyDelay: const Duration(minutes: 1),
+          );
+        } catch (error) {
+          debugPrint('Reminder retry registration: $error');
+        }
       }
-      return now.difference(app.appliedDate).inDays >= 7;
-    }).toList();
+    });
+  }
 
-    // Tampilkan notifikasi follow-up di jam aktif (08:00 - 21:00) agar tidak mengganggu tengah malam
-    if (staleApps.isNotEmpty && now.hour >= 8 && now.hour <= 21) {
-      await NotificationService.instance
-          .checkAndShowFollowUpNotification(staleApps);
+  static Future<void> stop() async {
+    await _queue;
+    await cancelPeriodicCheck();
+    await NotificationService.instance.cancelAll();
+  }
+
+  static Future<void> runBackgroundCheck() async {
+    await (await SharedPreferences.getInstance()).reload();
+    await LanguageManager.init();
+    NotificationService.instance.invalidateEnabledCache();
+    // On Android pendingNotificationRequests reads a plugin cache, not
+    // AlarmManager. Re-register future alarms under the same IDs to repair
+    // alarms lost by the OS without duplicating them.
+    await _reconcile(repair: true);
+  }
+
+  static Future<void> _reconcile({required bool repair}) async {
+    var failed = false;
+    final service = NotificationService.instance;
+    await service.init();
+    if (!service.isInitialized) throw StateError('Notification setup failed');
+    if (!await service.isEnabled() || !await service.hasPermission()) return;
+    final user = await LocalCacheService.getLastActiveUserId();
+    if (user == null) return;
+    final apps = await LocalCacheService.getApplications(user);
+    if (apps == null) return;
+    final logs = await LocalCacheService.getLogs(user);
+    final now = DateTime.now();
+    final read = await service.getReadFollowUpIds();
+    final pending = {
+      for (final item in await service.pending()) item.id: item.payload
+    };
+    final byId = {for (final app in apps) app.id: app};
+    final stale = <JobApplication>[];
+    for (final app in apps) {
+      if (read.contains(app.id) || !needsFollowUp(app)) continue;
+      final target = followUpTime(app.appliedDate);
+      final id = 'followup_${app.id}'.hashCode;
+      if (!target.isAfter(now)) {
+        // Leave a due alarm in place while Android is still delivering it.
+        if (now.difference(target) < const Duration(hours: 1)) {
+          pending.remove(id);
+        }
+        stale.add(app);
+        continue;
+      }
+      final payload = jsonEncode([
+        'followup',
+        user,
+        app.id,
+        target.millisecondsSinceEpoch,
+        app.companyName,
+        app.positionTitle,
+        LanguageManager.current.name
+      ]);
+      if (pending.remove(id) == payload && !repair) continue;
+      final scheduled = await service.scheduleFollowUpReminder(
+          id: id,
+          company: app.companyName,
+          position: app.positionTitle,
+          targetDate: target,
+          applicationId: app.id,
+          payload: payload);
+      if (!scheduled) failed = true;
     }
-
-    // 2. Pastikan jadwal wawancara mendatang tetap terjadwal
-    final appMap = <String, JobApplication>{for (final a in apps) a.id: a};
-    for (final log in logs) {
-      if (log.scheduledAt != null && log.scheduledAt!.isAfter(now)) {
-        final app = appMap[log.applicationId];
-        if (app != null &&
-            (app.status == ApplicationStatus.interview ||
-                app.status == ApplicationStatus.applied)) {
-          await NotificationService.instance.scheduleInterviewReminder(
-            id: log.id.hashCode,
+    final digest = pending.remove(8888);
+    if (stale.isNotEmpty) {
+      final company = stale.first.companyName;
+      final payload = jsonEncode([
+        'digest',
+        user,
+        stale.length,
+        company,
+        LanguageManager.current.name
+      ]);
+      // Do not replace today's digest while an inexact alarm is due.
+      if (digest == null || (now.hour != 9 && (digest != payload || repair))) {
+        final first =
+            DateTime(now.year, now.month, now.day + (now.hour >= 9 ? 1 : 0), 9);
+        if (!await service.scheduleDigest(
+            first, stale.length, company, payload)) failed = true;
+      }
+    } else if (digest != null) {
+      await service.cancelNotification(8888);
+    }
+    if (logs != null) {
+      for (final log in logs) {
+        final app = byId[log.applicationId];
+        if (app == null || !hasAgenda(app, log, now)) continue;
+        final date = log.scheduledAt!;
+        final id = log.id.hashCode;
+        final payload = jsonEncode([
+          'agenda',
+          user,
+          log.id,
+          date.millisecondsSinceEpoch,
+          app.companyName,
+          app.positionTitle,
+          log.stageName,
+          LanguageManager.current.name
+        ]);
+        final sameAlarm = pending[id] == payload;
+        if (sameAlarm) {
+          pending.remove(id);
+          if (!repair) continue;
+        }
+        final lead = reminderMinutes(date, now);
+        if (lead == null) continue;
+        // Remember the selected lead even after delivery to avoid a second
+        // reminder on refresh when the event is less than an hour away.
+        final prefs = await SharedPreferences.getInstance();
+        final key = 'agenda_lead_$id';
+        final stamp = date.millisecondsSinceEpoch;
+        final saved = prefs.getStringList(key);
+        final minutes =
+            saved != null && saved.length == 2 && saved.first == '$stamp'
+                ? int.tryParse(saved.last) ?? lead
+                : lead;
+        if (!date.subtract(Duration(minutes: minutes)).isAfter(now)) continue;
+        pending.remove(id);
+        final scheduled = await service.scheduleInterviewReminder(
+            id: id,
             company: app.companyName,
             position: app.positionTitle,
             stageName: log.stageName,
-            scheduledAt: log.scheduledAt!,
-            remindMinutesBefore: 60,
-          );
+            scheduledAt: date,
+            remindMinutesBefore: minutes,
+            payload: payload);
+        if (scheduled) {
+          await prefs.setStringList(key, ['$stamp', '$minutes']);
+        } else {
+          failed = true;
         }
       }
+      // This plugin is used only for agendas and follow-ups, including
+      // pre-upgrade alarms that did not yet have a payload.
+      for (final id in pending.keys) {
+        await service.cancelNotification(id);
+      }
     }
+    // Finish the rest of the batch before asking WorkManager to retry.
+    if (failed) throw StateError('Could not register all reminders');
+  }
+
+  static bool needsFollowUp(JobApplication app) =>
+      app.status == ApplicationStatus.applied ||
+      app.status == ApplicationStatus.noResponse;
+
+  static DateTime followUpTime(DateTime applied) =>
+      DateTime(applied.year, applied.month, applied.day + 7, 9);
+
+  static bool hasAgenda(JobApplication app, ApplicationLog log, DateTime now) =>
+      (app.status == ApplicationStatus.interview ||
+          app.status == ApplicationStatus.applied ||
+          app.status == ApplicationStatus.offering) &&
+      log.scheduledAt?.isAfter(now) == true;
+
+  static int? reminderMinutes(DateTime date, DateTime now) {
+    for (final minutes in [60, 15, 5, 1]) {
+      if (date.subtract(Duration(minutes: minutes)).isAfter(now)) {
+        return minutes;
+      }
+    }
+    return null;
   }
 }

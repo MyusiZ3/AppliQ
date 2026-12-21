@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -149,6 +150,7 @@ class NotificationService {
   static const String _readFollowUpIdsKey = 'dismissed_followup_app_ids';
 
   bool _isInitialized = false;
+  bool get isInitialized => _isInitialized;
   bool? _cachedIsEnabled;
   tz.Location? _cachedLocation;
 
@@ -175,7 +177,8 @@ class NotificationService {
         final loc = tz.getLocation(timeZoneName);
         tz.setLocalLocation(loc);
         _cachedLocation = loc;
-        debugPrint('NotificationService: Timezone initialized to $timeZoneName');
+        debugPrint(
+            'NotificationService: Timezone initialized to $timeZoneName');
         return;
       }
     } catch (e) {
@@ -199,18 +202,19 @@ class NotificationService {
   Future<AndroidScheduleMode> _resolveScheduleMode() async {
     if (!Platform.isAndroid) return AndroidScheduleMode.exactAllowWhileIdle;
     try {
-      final androidPlugin = _notificationsPlugin
-          .resolvePlatformSpecificImplementation<
+      final androidPlugin =
+          _notificationsPlugin.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
       final bool? canScheduleExact =
           await androidPlugin?.canScheduleExactNotifications();
-      if (canScheduleExact == false) {
+      if (canScheduleExact != true) {
         return AndroidScheduleMode.inexactAllowWhileIdle;
       }
+      return AndroidScheduleMode.exactAllowWhileIdle;
     } catch (e) {
       debugPrint('NotificationService: canScheduleExact check failed: $e');
     }
-    return AndroidScheduleMode.exactAllowWhileIdle;
+    return AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
   /// Invalidate cache status pengingat saat user mengubah di profil
@@ -250,14 +254,14 @@ class NotificationService {
   Future<void> markFollowUpAsRead(String applicationId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final ids =
-          (prefs.getStringList(_readFollowUpIdsKey) ?? const <String>[])
-              .toSet();
+      final ids = (prefs.getStringList(_readFollowUpIdsKey) ?? const <String>[])
+          .toSet();
       ids.add(applicationId);
       await prefs.setStringList(_readFollowUpIdsKey, ids.toList());
 
       // Batalkan juga alarm follow-up terjadwal untuk lamaran ini
       await cancelNotification(('followup_$applicationId').hashCode);
+      await cancelNotification(8888);
     } catch (e) {
       debugPrint('NotificationService: Error marking follow-up as read: $e');
     }
@@ -267,9 +271,8 @@ class NotificationService {
   Future<void> markAllFollowUpsAsRead(Iterable<String> applicationIds) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final ids =
-          (prefs.getStringList(_readFollowUpIdsKey) ?? const <String>[])
-              .toSet();
+      final ids = (prefs.getStringList(_readFollowUpIdsKey) ?? const <String>[])
+          .toSet();
       for (final appId in applicationIds) {
         ids.add(appId);
         await cancelNotification(('followup_$appId').hashCode);
@@ -286,9 +289,8 @@ class NotificationService {
   Future<void> unmarkFollowUpAsRead(String applicationId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final ids =
-          (prefs.getStringList(_readFollowUpIdsKey) ?? const <String>[])
-              .toSet();
+      final ids = (prefs.getStringList(_readFollowUpIdsKey) ?? const <String>[])
+          .toSet();
       if (ids.remove(applicationId)) {
         await prefs.setStringList(_readFollowUpIdsKey, ids.toList());
       }
@@ -309,7 +311,7 @@ class NotificationService {
       const iosSettings = DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,
-        requestSoundPermission: true,
+        requestSoundPermission: false,
       );
 
       const initSettings = InitializationSettings(
@@ -320,14 +322,14 @@ class NotificationService {
       await _notificationsPlugin.initialize(
         initSettings,
         onDidReceiveNotificationResponse: (NotificationResponse details) {
-          debugPrint('Notification clicked with payload: ${details.payload}');
+          debugPrint('Notification opened: ${details.id}');
         },
       );
 
       // Buat Notifikasi Channel Khusus Android dengan Prioritas Tertinggi & Suara
       if (Platform.isAndroid) {
-        final androidImplementation = _notificationsPlugin
-            .resolvePlatformSpecificImplementation<
+        final androidImplementation =
+            _notificationsPlugin.resolvePlatformSpecificImplementation<
                 AndroidFlutterLocalNotificationsPlugin>();
 
         if (androidImplementation != null) {
@@ -378,8 +380,8 @@ class NotificationService {
   Future<bool> requestPermissions() async {
     try {
       if (Platform.isAndroid) {
-        final androidImplementation = _notificationsPlugin
-            .resolvePlatformSpecificImplementation<
+        final androidImplementation =
+            _notificationsPlugin.resolvePlatformSpecificImplementation<
                 AndroidFlutterLocalNotificationsPlugin>();
         if (androidImplementation != null) {
           final granted =
@@ -387,8 +389,8 @@ class NotificationService {
           return granted ?? false;
         }
       } else if (Platform.isIOS) {
-        final iosImplementation = _notificationsPlugin
-            .resolvePlatformSpecificImplementation<
+        final iosImplementation =
+            _notificationsPlugin.resolvePlatformSpecificImplementation<
                 IOSFlutterLocalNotificationsPlugin>();
         if (iosImplementation != null) {
           final granted = await iosImplementation.requestPermissions(
@@ -409,16 +411,16 @@ class NotificationService {
   Future<bool> hasPermission() async {
     try {
       if (Platform.isAndroid) {
-        final androidImplementation = _notificationsPlugin
-            .resolvePlatformSpecificImplementation<
+        final androidImplementation =
+            _notificationsPlugin.resolvePlatformSpecificImplementation<
                 AndroidFlutterLocalNotificationsPlugin>();
         if (androidImplementation != null) {
           final granted = await androidImplementation.areNotificationsEnabled();
           return granted ?? false;
         }
       } else if (Platform.isIOS) {
-        final iosImplementation = _notificationsPlugin
-            .resolvePlatformSpecificImplementation<
+        final iosImplementation =
+            _notificationsPlugin.resolvePlatformSpecificImplementation<
                 IOSFlutterLocalNotificationsPlugin>();
         if (iosImplementation != null) {
           final settings = await iosImplementation.checkPermissions();
@@ -440,7 +442,6 @@ class NotificationService {
       importance: Importance.max,
       priority: Priority.high,
       icon: _iconResourceName,
-      largeIcon: DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
       color: Color(0xFF18181B),
       enableVibration: true,
       playSound: true,
@@ -455,7 +456,6 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      sound: '$_soundResourceName.wav',
     );
 
     return const NotificationDetails(
@@ -482,7 +482,6 @@ class NotificationService {
         importance: Importance.max,
         priority: Priority.high,
         icon: _iconResourceName,
-        largeIcon: DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
         color: Color(0xFF18181B),
         enableVibration: true,
         playSound: true,
@@ -539,28 +538,64 @@ class NotificationService {
     }
   }
 
+  Future<bool> _schedule(
+    int id,
+    String title,
+    String body,
+    tz.TZDateTime when,
+    NotificationDetails details, {
+    required String? payload,
+    DateTimeComponents? matchDateTimeComponents,
+  }) async {
+    Future<void> register(AndroidScheduleMode mode) =>
+        _notificationsPlugin.zonedSchedule(
+          id,
+          title,
+          body,
+          when,
+          details,
+          payload: payload,
+          androidScheduleMode: mode,
+          matchDateTimeComponents: matchDateTimeComponents,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+
+    final mode = await _resolveScheduleMode();
+    try {
+      await register(mode);
+    } on PlatformException catch (error) {
+      // Access can change between the permission check and AlarmManager.setExact.
+      if (!Platform.isAndroid ||
+          mode != AndroidScheduleMode.exactAllowWhileIdle ||
+          error.code != 'exact_alarms_not_permitted') rethrow;
+      await register(AndroidScheduleMode.inexactAllowWhileIdle);
+    }
+    return true;
+  }
+
   /// Jadwalkan Notifikasi Pengingat Interview / Tes Kerja
-  Future<void> scheduleInterviewReminder({
+  Future<bool> scheduleInterviewReminder({
     required int id,
     required String company,
     required String position,
     String? stageName,
     required DateTime scheduledAt,
     int remindMinutesBefore = 60,
+    String? payload,
   }) async {
     if (!_isInitialized) await init();
-    if (!_isInitialized) return;
-    if (!await isEnabled()) return;
+    if (!_isInitialized) return false;
+    if (!await isEnabled()) return false;
     try {
       final reminderTime =
           scheduledAt.subtract(Duration(minutes: remindMinutesBefore));
 
       // Jika waktu reminder sudah lewat, tidak perlu dijadwalkan
-      if (reminderTime.isBefore(DateTime.now())) return;
+      if (!reminderTime.isAfter(DateTime.now())) return false;
 
       final location = _getLocation();
       final tzReminderTime = tz.TZDateTime.from(reminderTime, location);
-      final scheduleMode = await _resolveScheduleMode();
 
       const androidDetails = AndroidNotificationDetails(
         _scheduleChannelId,
@@ -569,7 +604,6 @@ class NotificationService {
         importance: Importance.max,
         priority: Priority.high,
         icon: _iconResourceName,
-        largeIcon: DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
         color: Color(0xFF18181B),
         enableVibration: true,
         playSound: true,
@@ -590,122 +624,96 @@ class NotificationService {
         iOS: iosDetails,
       );
 
-      final reminderLabel = _NotifLocalization.reminderLabel(remindMinutesBefore);
+      final reminderLabel =
+          _NotifLocalization.reminderLabel(remindMinutesBefore);
 
       final stage = (stageName != null && stageName.trim().isNotEmpty)
           ? stageName.trim()
           : _NotifLocalization.defaultStageName();
 
       final title = _NotifLocalization.interviewTitle(stage, company);
-      final body = _NotifLocalization.interviewBody(stage, position, reminderLabel);
+      final body =
+          _NotifLocalization.interviewBody(stage, position, reminderLabel);
 
-      await _notificationsPlugin.zonedSchedule(
+      return await _schedule(
         id.abs(),
         title,
         body,
         tzReminderTime,
         notificationDetails,
-        androidScheduleMode: scheduleMode,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
+        payload: payload,
       );
     } catch (e) {
       debugPrint('Error scheduling interview reminder: $e');
+      return false;
     }
   }
 
   /// Jadwalkan Notifikasi Pengingat Follow-up Lamaran (H+7 setelah melamar) dengan Suara Khusus
-  Future<void> scheduleFollowUpReminder({
+  Future<bool> scheduleFollowUpReminder({
     required int id,
     required String company,
     required String position,
     required DateTime targetDate,
     String? applicationId,
+    String? payload,
   }) async {
     if (!_isInitialized) await init();
-    if (!_isInitialized) return;
-    if (!await isEnabled()) return;
+    if (!_isInitialized) return false;
+    if (!await isEnabled()) return false;
     try {
       if (applicationId != null) {
         final readIds = await getReadFollowUpIds();
-        if (readIds.contains(applicationId)) return;
+        if (readIds.contains(applicationId)) return true;
       }
 
-      if (targetDate.isBefore(DateTime.now())) return;
+      if (!targetDate.isAfter(DateTime.now())) return false;
 
       final location = _getLocation();
       final tzTargetTime = tz.TZDateTime.from(targetDate, location);
-      final scheduleMode = await _resolveScheduleMode();
 
       final notificationDetails = _getFollowUpNotificationDetails();
 
       final title = _NotifLocalization.followUpSingleTitle(company);
       final body = _NotifLocalization.followUpSingleBody(position);
 
-      await _notificationsPlugin.zonedSchedule(
+      return await _schedule(
         id.abs(),
         title,
         body,
         tzTargetTime,
         notificationDetails,
-        androidScheduleMode: scheduleMode,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
+        payload: payload,
       );
     } catch (e) {
       debugPrint('Error scheduling follow-up reminder with sound: $e');
+      return false;
     }
   }
 
-  /// Tampilkan notifikasi berkala otomatis jika ada lamaran yang sudah butuh follow-up (> 7 hari)
-  /// dan BELUM ditandai dibaca (Mark as Read).
-  Future<void> checkAndShowFollowUpNotification(List<dynamic> staleApps) async {
-    if (staleApps.isEmpty) return;
-    if (!_isInitialized) await init();
-    if (!_isInitialized) return;
-    if (!await isEnabled()) return;
-
+  /// Use the OS clock for the daily digest, even when Flutter is suspended.
+  Future<bool> scheduleDigest(
+      DateTime first, int count, String company, String payload) async {
+    if (!_isInitialized) return false;
+    if (!await isEnabled()) return false;
     try {
-      final readIds = await getReadFollowUpIds();
-      final unreadStaleApps = staleApps.where((app) {
-        final String? appId =
-            (app is Map) ? app['id']?.toString() : app.id?.toString();
-        if (appId == null || appId.isEmpty) return true;
-        return !readIds.contains(appId);
-      }).toList();
-
-      if (unreadStaleApps.isEmpty) return;
-
-      final prefs = await SharedPreferences.getInstance();
-      final now = DateTime.now();
-      final todayStr =
-          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      final lastDate = prefs.getString('last_followup_notif_date');
-
-      if (lastDate == todayStr) {
-        return; // Maksimal 1 notifikasi rangkuman per hari agar tidak mengganggu
-      }
-
-      final count = unreadStaleApps.length;
-      final dynamic firstApp = unreadStaleApps.first;
-      final company = (firstApp is Map)
-          ? (firstApp['company'] ?? (LanguageManager.isEnglish ? 'company' : 'perusahaan'))
-          : firstApp.companyName;
-
-      final title = _NotifLocalization.followUpSummaryTitle(count);
-      final body = _NotifLocalization.followUpSummaryBody(count, company);
-
-      await showFollowUpNotification(
-        id: 8888,
-        title: title,
-        body: body,
+      return await _schedule(
+        8888,
+        _NotifLocalization.followUpSummaryTitle(count),
+        _NotifLocalization.followUpSummaryBody(count, company),
+        tz.TZDateTime.from(first, _getLocation()),
+        _getFollowUpNotificationDetails(),
+        matchDateTimeComponents: DateTimeComponents.time,
+        payload: payload,
       );
-
-      await prefs.setString('last_followup_notif_date', todayStr);
     } catch (e) {
-      debugPrint('Error triggering follow-up notification: $e');
+      debugPrint('Error scheduling follow-up digest: $e');
+      return false;
     }
   }
+
+  Future<List<PendingNotificationRequest>> pending() =>
+      _notificationsPlugin.pendingNotificationRequests();
 
   /// Batalkan notifikasi tertentu berdasarkan ID
   Future<void> cancelNotification(int id) async {

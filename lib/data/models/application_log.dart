@@ -30,7 +30,7 @@ class ApplicationLog {
       userId: json['user_id'] as String,
       stageName: json['stage_name'] as String? ?? '',
       scheduledAt: json['scheduled_at'] != null
-          ? DateTime.tryParse(json['scheduled_at'].toString())
+          ? DateTime.tryParse(json['scheduled_at'].toString())?.toLocal()
           : null,
       interviewerName: json['interviewer_name'] as String?,
       meetingLink: json['meeting_link'] as String?,
@@ -48,7 +48,7 @@ class ApplicationLog {
       'application_id': applicationId,
       'user_id': userId,
       'stage_name': stageName,
-      'scheduled_at': scheduledAt?.toIso8601String(),
+      'scheduled_at': scheduledAt?.toUtc().toIso8601String(),
       'interviewer_name': interviewerName,
       'meeting_link': meetingLink,
       'notes': notes,

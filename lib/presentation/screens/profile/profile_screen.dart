@@ -50,11 +50,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     // Jika izin notifikasi di sistem HP tidak aktif, otomatis set toggle ke OFF
     final effectiveEnabled = !isPaused && hasPerm;
-    if (!hasPerm && !isPaused) {
-      await prefs.setBool('pause_notifications', true);
-      NotificationService.instance.invalidateEnabledCache();
-    }
-
     if (mounted) {
       setState(() {
         _notificationsEnabled = effectiveEnabled;
@@ -96,6 +91,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await prefs.setBool('pause_notifications', false);
       NotificationService.instance.invalidateEnabledCache();
       await BackgroundNotificationService.schedulePeriodicCheck();
+      await BackgroundNotificationService.sync();
       if (mounted) {
         setState(() => _notificationsEnabled = true);
         UIHelper.showSuccessSnackBar(
@@ -108,8 +104,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } else {
       await prefs.setBool('pause_notifications', true);
       NotificationService.instance.invalidateEnabledCache();
-      await NotificationService.instance.cancelAll();
-      await BackgroundNotificationService.cancelPeriodicCheck();
+      await BackgroundNotificationService.stop();
       if (mounted) {
         setState(() => _notificationsEnabled = false);
         UIHelper.showInfoSnackBar(

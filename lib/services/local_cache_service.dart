@@ -201,6 +201,7 @@ class LocalCacheService {
   static Future<void> clearUserCache(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_keyLastActiveUserId) == userId) await prefs.remove(_keyLastActiveUserId);
       await prefs.remove('$_prefixApps$userId');
       await prefs.remove('$_prefixProfile$userId');
       await prefs.remove('$_prefixLogs$userId');

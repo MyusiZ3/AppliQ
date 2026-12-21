@@ -1,3 +1,4 @@
+import '../../services/background_notification_service.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -227,6 +228,7 @@ class SupabaseJobRepository implements JobRepository {
     if (userId != null) {
       await LocalCacheService.clearUserCache(userId);
     }
+    await BackgroundNotificationService.stop();
     await _supabase.auth.signOut();
     notifyDataChanged();
   }
@@ -293,8 +295,10 @@ class SupabaseJobRepository implements JobRepository {
             .order('applied_date', ascending: false),
       );
 
+      if (_supabase.auth.currentUser?.id != userId) return [];
       _cachedApplications = (response as List).map((json) => JobApplication.fromJson(json)).toList();
       await LocalCacheService.saveApplications(userId, _cachedApplications!);
+      unawaited(BackgroundNotificationService.sync());
       return _cachedApplications!;
     } catch (e) {
       // Jika offline atau jaringan terputus, fallback ke data cache lokal yang sudah ada
@@ -359,6 +363,7 @@ class SupabaseJobRepository implements JobRepository {
     }
     await LocalCacheService.saveApplications(userId, _cachedApplications!);
     _cachedStats = null;
+    await BackgroundNotificationService.sync();
     notifyDataChanged();
     return result;
   }
@@ -412,6 +417,7 @@ class SupabaseJobRepository implements JobRepository {
       await LocalCacheService.saveApplications(userId, _cachedApplications!);
     }
     _cachedStats = null;
+    await BackgroundNotificationService.sync();
     notifyDataChanged();
     return result;
   }
@@ -435,6 +441,7 @@ class SupabaseJobRepository implements JobRepository {
     }
     _cachedLogs.remove(id);
     _cachedStats = null;
+    await _persistAgenda(userId, removedApplication: id);
     notifyDataChanged();
   }
 
@@ -601,8 +608,10 @@ class SupabaseJobRepository implements JobRepository {
       );
 
       final list = (response as List).map((json) => ApplicationLog.fromJson(json)).toList();
+      if (_supabase.auth.currentUser?.id != userId) return [];
       _cachedAllLogs = list;
       await LocalCacheService.saveLogs(userId, list);
+      unawaited(BackgroundNotificationService.sync());
 
       // Populate individual application logs cache for instantaneous subsequent lookups
       _cachedLogs.clear();
@@ -626,6 +635,44 @@ class SupabaseJobRepository implements JobRepository {
     });
   }
 
+  Future<void> _persistAgenda(
+    String userId, {
+    ApplicationLog? saved,
+    String? removedLog,
+    String? removedApplication,
+  }) async {
+    // A refresh started before this write can still return the previous agenda.
+    // Apply the confirmed mutation last, before handing reminders to the OS.
+    final refresh = _inFlightAllLogs;
+    if (refresh != null) await refresh;
+    if (_cachedAllLogs == null) {
+      await getAllApplicationLogs(forceRefresh: true);
+    }
+    if (_supabase.auth.currentUser?.id != userId) return;
+    final logs = _cachedAllLogs ?? await LocalCacheService.getLogs(userId) ?? <ApplicationLog>[];
+    if (saved != null) {
+      final index = logs.indexWhere((log) => log.id == saved.id);
+      if (index < 0) {
+        logs.add(saved);
+      } else {
+        logs[index] = saved;
+      }
+      _cachedLogs[saved.applicationId] =
+          logs.where((log) => log.applicationId == saved.applicationId).toList();
+    } else if (removedLog != null) {
+      logs.removeWhere((log) => log.id == removedLog);
+      for (final list in _cachedLogs.values) {
+        list.removeWhere((log) => log.id == removedLog);
+      }
+    } else if (removedApplication != null) {
+      logs.removeWhere((log) => log.applicationId == removedApplication);
+      _cachedLogs.remove(removedApplication);
+    }
+    if (_supabase.auth.currentUser?.id != userId) return;
+    await LocalCacheService.saveLogs(userId, logs);
+    await BackgroundNotificationService.sync();
+  }
+
   @override
   Future<ApplicationLog> createApplicationLog(ApplicationLog log) async {
     final userId = _supabase.auth.currentUser?.id;
@@ -641,9 +688,8 @@ class SupabaseJobRepository implements JobRepository {
         .maybeSingle();
 
     final result = response != null ? ApplicationLog.fromJson(response) : log;
-    _cachedLogs.putIfAbsent(log.applicationId, () => []).add(result);
-    _cachedAllLogs?.add(result);
     _cachedStats = null;
+    await _persistAgenda(userId, saved: result);
     notifyDataChanged();
     return result;
   }
@@ -655,7 +701,7 @@ class SupabaseJobRepository implements JobRepository {
 
     final updateData = <String, dynamic>{
       'stage_name': log.stageName,
-      'scheduled_at': log.scheduledAt?.toIso8601String(),
+      'scheduled_at': log.scheduledAt?.toUtc().toIso8601String(),
       'interviewer_name': log.interviewerName,
       'meeting_link': log.meetingLink,
       'notes': log.notes,
@@ -671,18 +717,7 @@ class SupabaseJobRepository implements JobRepository {
         .maybeSingle();
 
     final result = response != null ? ApplicationLog.fromJson(response) : log;
-    if (_cachedLogs.containsKey(log.applicationId)) {
-      final index = _cachedLogs[log.applicationId]!.indexWhere((l) => l.id == log.id);
-      if (index != -1) {
-        _cachedLogs[log.applicationId]![index] = result;
-      }
-    }
-    if (_cachedAllLogs != null) {
-      final index = _cachedAllLogs!.indexWhere((l) => l.id == log.id);
-      if (index != -1) {
-        _cachedAllLogs![index] = result;
-      }
-    }
+    await _persistAgenda(userId, saved: result);
     notifyDataChanged();
     return result;
   }
@@ -698,10 +733,7 @@ class SupabaseJobRepository implements JobRepository {
         .eq('id', id)
         .eq('user_id', userId);
 
-    for (var list in _cachedLogs.values) {
-      list.removeWhere((l) => l.id == id);
-    }
-    _cachedAllLogs?.removeWhere((l) => l.id == id);
+    await _persistAgenda(userId, removedLog: id);
     notifyDataChanged();
   }
 

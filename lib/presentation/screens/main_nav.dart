@@ -7,10 +7,9 @@ import 'dashboard/dashboard_screen.dart';
 import 'home/home_screen.dart';
 import 'schedule/schedule_screen.dart';
 
-import '../../core/constants/app_colors.dart';
 import '../../core/localization/app_strings.dart';
 import '../../services/app_update_service.dart';
-import '../../utils/theme_manager.dart';
+import '../widgets/liquid_nav_bar.dart';
 
 class MainNav extends StatefulWidget {
   final JobRepository repository;
@@ -28,13 +27,16 @@ class _MainNavState extends State<MainNav> {
   final GlobalKey<State<ApplicationsListScreen>> _listKey = GlobalKey();
 
   late final List<WidgetBuilder> _screenBuilders = [
-    (ctx) => HomeScreen(repository: widget.repository, onNavigateToTab: _onTabTapped),
-    (ctx) => ApplicationsListScreen(key: _listKey, repository: widget.repository),
+    (ctx) => HomeScreen(
+        repository: widget.repository, onNavigateToTab: _onTabTapped),
+    (ctx) =>
+        ApplicationsListScreen(key: _listKey, repository: widget.repository),
     (ctx) => ScheduleScreen(repository: widget.repository),
     (ctx) => DashboardScreen(repository: widget.repository),
   ];
 
-  late final List<Widget?> _cachedScreens = List.filled(_screenBuilders.length, null);
+  late final List<Widget?> _cachedScreens =
+      List.filled(_screenBuilders.length, null);
 
   @override
   void initState() {
@@ -61,27 +63,16 @@ class _MainNavState extends State<MainNav> {
     }
   }
 
-  static const List<_NavItemData> _navItems = [
-    _NavItemData(
-      label: 'Home',
-      icon: CupertinoIcons.house_fill,
-    ),
-    _NavItemData(
-      label: 'Lamaran',
-      icon: CupertinoIcons.briefcase_fill,
-    ),
-    _NavItemData(
-      label: 'Jadwal',
-      icon: CupertinoIcons.calendar,
-    ),
-    _NavItemData(
-      label: 'Statistik',
-      icon: CupertinoIcons.chart_bar_alt_fill,
-    ),
+  static const _icons = [
+    CupertinoIcons.house_fill,
+    CupertinoIcons.briefcase_fill,
+    CupertinoIcons.calendar,
+    CupertinoIcons.chart_bar_alt_fill,
   ];
 
   void _onTabTapped(int index) {
-    if (index < 0 || index >= _screenBuilders.length) return;
+    if (index < 0 || index >= _screenBuilders.length || index == _currentIndex)
+      return;
     HapticFeedback.selectionClick();
     if (_currentIndex == 1 && index != 1) {
       try {
@@ -132,8 +123,12 @@ class _MainNavState extends State<MainNav> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.0),
-                            Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.8),
+                            Theme.of(context)
+                                .scaffoldBackgroundColor
+                                .withValues(alpha: 0.0),
+                            Theme.of(context)
+                                .scaffoldBackgroundColor
+                                .withValues(alpha: 0.8),
                             Theme.of(context).scaffoldBackgroundColor,
                           ],
                           stops: const [0.0, 0.6, 1.0],
@@ -144,135 +139,53 @@ class _MainNavState extends State<MainNav> {
                 ),
             ],
           ),
-          bottomNavigationBar: isKeyboardOpen
-              ? const SizedBox.shrink()
-              : SafeArea(
-                  bottom: true,
-                  child: RepaintBoundary(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Container(
-                          width: 280,
-                          height: 64,
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: const Color(0xF218181B),
-                            borderRadius: BorderRadius.circular(44),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.12),
-                              width: 1.2,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.22),
-                                blurRadius: 24,
-                                offset: const Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              _buildPillNavItem(0, isDark),
-                              _buildPillNavItem(1, isDark),
-                              _buildPillNavItem(2, isDark),
-                              _buildPillNavItem(3, isDark),
-                            ],
-                          ),
+          bottomNavigationBar: Visibility(
+            visible: !isKeyboardOpen,
+            maintainState: true,
+            maintainAnimation: true,
+            child: SafeArea(
+              bottom: true,
+              child: RepaintBoundary(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    heightFactor: 1,
+                    child: Container(
+                      width: 280,
+                      height: 64,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xF218181B),
+                        borderRadius: BorderRadius.circular(44),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          width: 1.2,
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: isDark ? 0.45 : 0.22),
+                            blurRadius: 24,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: LiquidNavBar(
+                        selected: _currentIndex,
+                        icons: _icons,
+                        labels: List.generate(_icons.length, _getNavLabel),
+                        onSelect: _onTabTapped,
                       ),
                     ),
                   ),
                 ),
+              ),
+            ),
+          ),
         ),
       ],
     );
   }
-
-  Widget _buildPillNavItem(int index, bool isDark) {
-    final item = _navItems[index];
-    final isActive = _currentIndex == index;
-
-    return ValueListenableBuilder<AccentThemeMode>(
-      valueListenable: ThemeManager.accentNotifier,
-      builder: (context, accentMode, _) {
-        final isMono = accentMode == AccentThemeMode.monochrome;
-
-        final activeBg = isMono ? const Color(0xFFFFFFFF) : AppColors.pastelLime;
-        final inactiveBg = const Color(0xFF27272A);
-
-        final activeFg = isMono ? const Color(0xFF18181B) : AppColors.textOnPastel;
-        final inactiveFg = isDark ? const Color(0xFFA1A1AA) : const Color(0xFF71717A);
-
-        final iconColor = isActive ? activeFg : inactiveFg;
-
-        final iconWidget = Icon(
-          item.icon,
-          size: 20,
-          color: iconColor,
-        );
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _onTabTapped(index),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            width: isActive ? 104 : 50,
-            height: 50,
-            decoration: BoxDecoration(
-              color: isActive ? activeBg : inactiveBg,
-              borderRadius: BorderRadius.circular(32),
-              boxShadow: isActive
-                  ? [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.15),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Center(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  iconWidget,
-                  if (isActive) ...[
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        _getNavLabel(index),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: activeFg,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _NavItemData {
-  final String label;
-  final IconData icon;
-
-  const _NavItemData({
-    required this.label,
-    required this.icon,
-  });
 }

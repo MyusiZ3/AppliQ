@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../widgets/app_search_field.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -14,6 +15,7 @@ import '../applications/application_detail_screen.dart';
 import '../applications/application_form_screen.dart';
 import '../../widgets/empty_state_view.dart';
 import '../../widgets/notched_pill_card.dart';
+import '../../widgets/swipeable_tab_view.dart';
 import '../../widgets/appliq_loading.dart';
 import '../../widgets/app_error_state_widget.dart';
 import '../../../core/utils/calendar_helper.dart';
@@ -31,7 +33,7 @@ class ScheduleScreen extends StatefulWidget {
 class _ScheduleScreenState extends State<ScheduleScreen> {
   List<Map<String, dynamic>> _scheduleItems = [];
   bool _isLoading = true;
-  bool _upcomingOnly = true;
+  final _tabController = SwipeableTabController();
   dynamic _loadError;
   bool _isOfflineOrCached = false;
   StreamSubscription? _dataSub;
@@ -51,6 +53,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _searchController.dispose();
     _dataSub?.cancel();
     super.dispose();
@@ -121,16 +124,12 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   String _lastScheduleQuery = '';
-  bool _lastUpcomingOnly = true;
-  int _lastScheduleHash = 0;
+  List<Map<String, dynamic>>? _lastScheduleItems;
   List<Map<String, dynamic>> _cachedFilteredSchedules = [];
 
-  List<Map<String, dynamic>> _getFilteredSchedules(DateTime now) {
-    final currentHash = Object.hash(_scheduleItems.length, _scheduleItems.isNotEmpty ? _scheduleItems.first['app'] : 0);
-    if (_cachedFilteredSchedules.isNotEmpty &&
-        _lastScheduleQuery == _searchQuery &&
-        _lastUpcomingOnly == _upcomingOnly &&
-        _lastScheduleHash == currentHash) {
+  List<Map<String, dynamic>> _getFilteredSchedules() {
+    if (_lastScheduleQuery == _searchQuery &&
+        identical(_lastScheduleItems, _scheduleItems)) {
       return _cachedFilteredSchedules;
     }
 
@@ -138,13 +137,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     final list = _scheduleItems.where((item) {
       final app = item['app'] as JobApplication;
       final log = item['log'] as ApplicationLog;
-
-      if (_upcomingOnly) {
-        if (log.scheduledAt == null) return false;
-        if (!log.scheduledAt!.isAfter(now.subtract(const Duration(hours: 12)))) {
-          return false;
-        }
-      }
 
       if (query.isNotEmpty) {
         final matchesCompany = app.companyName.toLowerCase().contains(query);
@@ -168,8 +160,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }).toList();
 
     _lastScheduleQuery = _searchQuery;
-    _lastUpcomingOnly = _upcomingOnly;
-    _lastScheduleHash = currentHash;
+    _lastScheduleItems = _scheduleItems;
     _cachedFilteredSchedules = list;
 
     return list;
@@ -178,8 +169,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final now = DateTime.now();
-    final filteredItems = _getFilteredSchedules(now);
+    final filteredItems = _getFilteredSchedules();
 
     return ValueListenableBuilder<AccentThemeMode>(
       valueListenable: ThemeManager.accentNotifier,
@@ -254,78 +244,35 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   OfflinePillIndicator(
                     onSync: () => _loadSchedules(forceRefresh: true),
                   ),
-                // Collapsible Search Bar (Only appears when search icon is clicked)
                 if (_isSearchOpen)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.getSurface(isDark: isDark, isMonochrome: isMono),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: AppColors.getBorder(isDark: isDark, isMonochrome: isMono),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: TextField(
-                        controller: _searchController,
-                        autofocus: true,
-                        onChanged: (val) => setState(() => _searchQuery = val),
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimary,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: AppStrings.searchScheduleHint,
-                          hintStyle: TextStyle(
-                            color: isDark ? AppColors.textHintDark : AppColors.textHint,
-                            fontSize: 13.5,
-                          ),
-                          prefixIcon: Icon(
-                            CupertinoIcons.search,
-                            color: isDark ? AppColors.textHintDark : AppColors.textHint,
-                            size: 17,
-                          ),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(CupertinoIcons.clear_circled_solid, size: 16),
-                                  color: isDark ? AppColors.textHintDark : AppColors.textHint,
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _searchQuery = '');
-                                  },
-                                )
-                              : null,
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        ),
-                      ),
-                    ),
+                  AppSearchField(
+                    controller: _searchController,
+                    hint: AppStrings.searchScheduleHint,
+                    onChanged: (value) => setState(() => _searchQuery = value),
                   ),
                 // Notched Pill Filter Switcher (Mendatang vs Semua)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                  child: NotchedPillCard<bool>(
+                  child: NotchedPillCard(
                     items: [
                       NotchedPillItem(
-                        value: true,
                         label: AppStrings.upcomingTab,
                         icon: CupertinoIcons.calendar_today,
                       ),
                       NotchedPillItem(
-                        value: false,
                         label: AppStrings.allAgendaTab,
                         icon: CupertinoIcons.list_bullet,
                       ),
                     ],
-                    selectedValue: _upcomingOnly,
-                    onValueChanged: (val) => setState(() => _upcomingOnly = val),
+                    controller: _tabController,
                   ),
                 ),
 
                 // Schedule List Content
                 Expanded(
-                  child: _isLoading
+                  child: SwipeableTabView(
+                    controller: _tabController,
+                    itemBuilder: (context, index) => _isLoading
                       ? const Center(
                           child: Padding(
                             padding: EdgeInsets.only(bottom: 60),
@@ -387,7 +334,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                 ),
                               ),
                             )
-                          : _buildGroupedScheduleList(context, isDark, filteredItems),
+                          : _buildGroupedScheduleList(
+                              context, isDark, filteredItems,
+                              upcomingOnly: index == 0,
+                            ),
+                  ),
                 ),
               ],
             ),
@@ -403,13 +354,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     required VoidCallback onTap,
     bool isActive = false,
   }) {
-    final isMono = ThemeManager.isMonochrome;
-    final activeBg = isMono
-        ? (isDark ? Colors.white : const Color(0xFF18181B))
-        : AppColors.pastelLavender;
-    final activeFg = isMono
-        ? (isDark ? const Color(0xFF18181B) : Colors.white)
-        : AppColors.textOnPastel;
+    final activeBg = isDark
+        ? (ThemeManager.isMonochrome ? Colors.white : AppColors.pastelLavender)
+        : const Color(0xFF18181B);
+    final activeFg = isDark ? AppColors.textOnPastel : Colors.white;
 
     return GestureDetector(
       onTap: onTap,
@@ -421,7 +369,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               ? activeBg
               : (isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5)),
           shape: BoxShape.circle,
-          border: Border.all(
+          border: !isDark ? null : Border.all(
             color: isActive
                 ? Colors.transparent
                 : (isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7)),
@@ -441,11 +389,12 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
-  Widget _buildGroupedScheduleList(BuildContext context, bool isDark, List<Map<String, dynamic>> itemsList) {
+  Widget _buildGroupedScheduleList(BuildContext context, bool isDark, List<Map<String, dynamic>> itemsList, {required bool upcomingOnly}) {
     final now = DateTime.now();
     final startOfToday = DateTime(now.year, now.month, now.day);
     final endOfToday = startOfToday.add(const Duration(days: 1));
     final endOfWeek = startOfToday.add(const Duration(days: 7));
+    final upcomingCutoff = now.subtract(const Duration(hours: 12));
 
     final overdueItems = <Map<String, dynamic>>[];
     final todayItems = <Map<String, dynamic>>[];
@@ -456,13 +405,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     for (var item in itemsList) {
       final log = item['log'] as ApplicationLog;
       final date = log.scheduledAt;
+      if (upcomingOnly && (date == null || !date.isAfter(upcomingCutoff))) {
+        continue;
+      }
       if (date == null) {
-        if (!_upcomingOnly) pastHistoryItems.add(item);
+        if (!upcomingOnly) pastHistoryItems.add(item);
         continue;
       }
 
       if (date.isBefore(startOfToday)) {
-        if (_upcomingOnly) {
+        if (upcomingOnly) {
           // If overdue but still pending in upcoming view, show in Overdue group
           overdueItems.add(item);
         } else {
@@ -525,8 +477,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         onRefresh: () => _loadSchedules(forceRefresh: true),
         child: EmptyStateView(
           icon: CupertinoIcons.calendar_today,
-          title: _upcomingOnly ? AppStrings.noUpcomingScheduleTitle : AppStrings.noScheduleTitle,
-          message: _upcomingOnly
+          title: upcomingOnly ? AppStrings.noUpcomingScheduleTitle : AppStrings.noScheduleTitle,
+          message: upcomingOnly
               ? AppStrings.noUpcomingScheduleMessage
               : AppStrings.noPastScheduleMessage,
         ),
@@ -536,6 +488,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     return RefreshIndicator(
       onRefresh: () => _loadSchedules(forceRefresh: true),
       child: ListView(
+        key: PageStorageKey(('schedule', upcomingOnly)),
+        primary: false,
         physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 140),
         children: [
@@ -580,7 +534,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               items: upcomingItems,
               isDark: isDark,
             ),
-          if (!_upcomingOnly && pastHistoryItems.isNotEmpty)
+          if (!upcomingOnly && pastHistoryItems.isNotEmpty)
             _buildSection(
               title: AppStrings.sectionHistory,
               subtitle: AppStrings.sectionHistorySubtitle,
@@ -826,21 +780,21 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 6),
                         decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: 0.1),
+                          color: isDark ? AppColors.primary.withValues(alpha: 0.1) : const Color(0xFFF4F4F5),
                           borderRadius: BorderRadius.circular(100),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(CupertinoIcons.video_camera_solid,
-                                size: 15, color: AppColors.primary),
+                            Icon(CupertinoIcons.video_camera_solid,
+                                size: 15, color: isDark ? AppColors.primary : const Color(0xFF18181B)),
                             const SizedBox(width: 6),
                             Text(
                               AppStrings.openMeetingRoom,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.primary,
+                                color: isDark ? AppColors.primary : const Color(0xFF18181B),
                               ),
                             ),
                           ],

@@ -2,28 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../utils/theme_manager.dart';
+import 'swipeable_tab_view.dart';
 
-class NotchedPillCard<T> extends StatelessWidget {
-  final List<NotchedPillItem<T>> items;
-  final T selectedValue;
-  final ValueChanged<T> onValueChanged;
+class NotchedPillCard extends StatelessWidget {
+  final List<NotchedPillItem> items;
+  final SwipeableTabController controller;
   final Widget? child;
 
   const NotchedPillCard({
     super.key,
     required this.items,
-    required this.selectedValue,
-    required this.onValueChanged,
+    required this.controller,
     this.child,
-  });
+  }) : assert(items.length == 2);
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isMono = ThemeManager.isMonochrome;
     final bgColor = AppColors.getSurface(isDark: isDark, isMonochrome: isMono);
-    final borderColor = AppColors.getBorder(isDark: isDark, isMonochrome: isMono);
-    final scaffoldBg = AppColors.getBackground(isDark: isDark, isMonochrome: isMono);
+    final borderColor =
+        AppColors.getBorder(isDark: isDark, isMonochrome: isMono);
+    final scaffoldBg =
+        AppColors.getBackground(isDark: isDark, isMonochrome: isMono);
 
     return Container(
       decoration: BoxDecoration(
@@ -74,76 +75,149 @@ class NotchedPillCard<T> extends StatelessWidget {
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
                     color: isMono
-                        ? (isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5))
-                        : (isDark ? AppColors.darkSurfaceVariantPastel : AppColors.lightSurfaceVariantPastel),
+                        ? (isDark
+                            ? const Color(0xFF27272A)
+                            : const Color(0xFFF4F4F5))
+                        : (isDark
+                            ? AppColors.darkSurfaceVariantPastel
+                            : AppColors.lightSurfaceVariantPastel),
                     borderRadius: BorderRadius.circular(100),
                   ),
-                  child: Row(
-                    children: items.map((item) {
-                      final isSelected = item.value == selectedValue;
-                      return Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            if (!isSelected) {
-                              HapticFeedback.selectionClick();
-                              onValueChanged(item.value);
-                            }
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            padding: const EdgeInsets.symmetric(vertical: 9),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? (isMono
-                                      ? (isDark ? const Color(0xFF3F3F46) : Colors.white)
-                                      : AppColors.pastelLime)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(100),
-                              boxShadow: isSelected
-                                  ? [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.08),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragEnd: (details) {
+                      final velocity = details.primaryVelocity ?? 0;
+                      if (velocity.abs() < 100) return;
+                      final rtl =
+                          Directionality.of(context) == TextDirection.rtl;
+                      controller.select(
+                          context, (rtl ? velocity > 0 : velocity < 0) ? 1 : 0);
+                    },
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final slot = constraints.maxWidth / items.length;
+                        final activeFill = isMono
+                            ? (isDark ? const Color(0xFF3F3F46) : Colors.white)
+                            : (isDark ? AppColors.pastelLime : Colors.white);
+                        final activeInk = isDark && isMono
+                            ? Colors.white
+                            : AppColors.textOnPastel;
+                        final inactiveInk = isDark
+                            ? AppColors.textSecondaryDark
+                            : AppColors.textSecondary;
+
+                        return AnimatedBuilder(
+                          animation: controller,
+                          builder: (context, _) {
+                            final progress = controller.progress;
+                            final reduceMotion =
+                                MediaQuery.disableAnimationsOf(context);
+                            final start = reduceMotion
+                                ? progress
+                                : Curves.easeInCubic.transform(progress);
+                            final end = reduceMotion
+                                ? progress
+                                : Curves.easeOutCubic.transform(progress);
+                            final selected = progress.round();
+
+                            return Stack(
                               children: [
-                                if (item.icon != null) ...[
-                                  Icon(
-                                    item.icon,
-                                    size: 15,
-                                    color: isSelected
-                                        ? (item.iconColor ?? (isMono ? (isDark ? Colors.white : const Color(0xFF18181B)) : AppColors.textOnPastel))
-                                        : (isDark ? AppColors.textHintDark : AppColors.textHint),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
-                                Text(
-                                  item.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                                    letterSpacing: -0.2,
-                                    color: isSelected
-                                        ? (isMono ? (isDark ? Colors.white : AppColors.textPrimary) : AppColors.textOnPastel)
-                                        : (isDark ? AppColors.textSecondaryDark : AppColors.textSecondary),
+                                Positioned.directional(
+                                  textDirection: Directionality.of(context),
+                                  start: start * slot,
+                                  end: (1 - end) * slot,
+                                  top: 0,
+                                  bottom: 0,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: activeFill,
+                                      borderRadius: BorderRadius.circular(100),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(
+                                              alpha: isDark ? .22 : .08),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
+                                Row(
+                                  children: [
+                                    for (var index = 0;
+                                        index < items.length;
+                                        index++)
+                                      Expanded(
+                                        child: Semantics(
+                                          button: true,
+                                          selected: index == selected,
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: () {
+                                              HapticFeedback.selectionClick();
+                                              controller.select(context, index);
+                                            },
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      vertical: 9,
+                                                      horizontal: 4),
+                                              child: Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  if (items[index].icon !=
+                                                      null) ...[
+                                                    Icon(
+                                                      items[index].icon,
+                                                      size: 15,
+                                                      color: index == selected
+                                                          ? (items[index]
+                                                                  .iconColor ??
+                                                              activeInk)
+                                                          : inactiveInk,
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                  ],
+                                                  Flexible(
+                                                    child: Text(
+                                                      items[index].label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .bodySmall
+                                                          ?.copyWith(
+                                                            fontSize: 13,
+                                                            fontWeight: index ==
+                                                                    selected
+                                                                ? FontWeight
+                                                                    .w700
+                                                                : FontWeight
+                                                                    .w500,
+                                                            color: index ==
+                                                                    selected
+                                                                ? activeInk
+                                                                : inactiveInk,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
+                            );
+                          },
+                        );
+                      },
+                    ),
                   ),
                 ),
 
@@ -184,8 +258,10 @@ class NotchedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isMono = ThemeManager.isMonochrome;
-    final effectiveBgColor = backgroundColor ?? AppColors.getSurface(isDark: isDark, isMonochrome: isMono);
-    final effectiveBorderColor = borderColor ?? AppColors.getBorder(isDark: isDark, isMonochrome: isMono);
+    final effectiveBgColor = backgroundColor ??
+        AppColors.getSurface(isDark: isDark, isMonochrome: isMono);
+    final effectiveBorderColor = borderColor ??
+        AppColors.getBorder(isDark: isDark, isMonochrome: isMono);
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
 
     return Container(
@@ -257,17 +333,14 @@ class NotchedCard extends StatelessWidget {
   }
 }
 
-class NotchedPillItem<T> {
-  final T value;
+class NotchedPillItem {
   final String label;
   final IconData? icon;
   final Color? iconColor;
 
   const NotchedPillItem({
-    required this.value,
     required this.label,
     this.icon,
     this.iconColor,
   });
 }
-

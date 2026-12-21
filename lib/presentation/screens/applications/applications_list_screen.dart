@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../widgets/app_search_field.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import '../../../core/constants/app_colors.dart';
@@ -13,6 +14,7 @@ import '../../../utils/ui_helper.dart';
 import '../../widgets/application_card.dart';
 import '../../widgets/empty_state_view.dart';
 import '../../widgets/notched_pill_card.dart';
+import '../../widgets/swipeable_tab_view.dart';
 import '../../widgets/status_badge.dart';
 import '../../widgets/appliq_loading.dart';
 import '../../../core/utils/network_helper.dart';
@@ -38,7 +40,8 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
   bool _isSearchOpen = false;
   ApplicationStatus? _selectedStatusFilter;
   bool _onlyFavorites = false;
-  bool _isKanbanView = false;
+  final _tabController = SwipeableTabController();
+  double? _kanbanLeadingOverscroll;
   String _sortBy = 'newest';
   dynamic _loadError;
   bool _isOfflineOrCached = false;
@@ -55,6 +58,7 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _dataSub?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -123,21 +127,13 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
     }
   }
 
-  List<JobApplication> get _filteredApplications {
-    final query = _searchQuery.trim().toLowerCase();
-    var list = _applications.where((app) {
-      final matchesSearch = query.isEmpty ||
-          app.companyName.toLowerCase().contains(query) ||
-          app.positionTitle.toLowerCase().contains(query) ||
-          (app.location?.toLowerCase().contains(query) ?? false);
-
-      final matchesFavorite = !_onlyFavorites || app.isFavorite;
-
-      final matchesStatus =
-          _selectedStatusFilter == null || app.status == _selectedStatusFilter;
-
-      return matchesSearch && matchesFavorite && matchesStatus;
-    }).toList();
+  List<JobApplication> _filterAndSort(
+    Iterable<JobApplication> matching,
+  ) {
+    final selectedStatus = _selectedStatusFilter;
+    final list = matching
+        .where((app) => selectedStatus == null || app.status == selectedStatus)
+        .toList();
 
     if (_sortBy == 'newest') {
       list.sort((a, b) => b.appliedDate.compareTo(a.appliedDate));
@@ -171,7 +167,19 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final filtered = _filteredApplications;
+    final query = _searchQuery.trim().toLowerCase();
+    final matching = _applications.where((app) {
+      if (_onlyFavorites && !app.isFavorite) return false;
+      return query.isEmpty ||
+          app.companyName.toLowerCase().contains(query) ||
+          app.positionTitle.toLowerCase().contains(query) ||
+          (app.location?.toLowerCase().contains(query) ?? false);
+    }).toList();
+    final filtered = _filterAndSort(matching);
+    final kanbanGroups = <ApplicationStatus, List<JobApplication>>{};
+    for (final app in matching) {
+      kanbanGroups.putIfAbsent(app.status, () => []).add(app);
+    }
 
     return ValueListenableBuilder<AccentThemeMode>(
       valueListenable: ThemeManager.accentNotifier,
@@ -251,84 +259,27 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
                   OfflinePillIndicator(
                     onSync: () => _loadApplications(forceRefresh: true),
                   ),
-                // Collapsible Search Bar (Only appears when search icon is clicked)
                 if (_isSearchOpen)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.getSurface(isDark: isDark, isMonochrome: isMono),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: AppColors.getBorder(isDark: isDark, isMonochrome: isMono),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: TextField(
-                        controller: _searchController,
-                        autofocus: true,
-                    onChanged: (val) => setState(() => _searchQuery = val),
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: isDark
-                          ? AppColors.textPrimaryDark
-                          : AppColors.textPrimary,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: AppStrings.searchApplicationPlaceholder,
-                      hintStyle: TextStyle(
-                        color: isDark
-                            ? AppColors.textHintDark
-                            : AppColors.textHint,
-                        fontSize: 13.5,
-                      ),
-                      prefixIcon: Icon(
-                        CupertinoIcons.search,
-                        color: isDark
-                            ? AppColors.textHintDark
-                            : AppColors.textHint,
-                        size: 17,
-                      ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(
-                                  CupertinoIcons.clear_circled_solid,
-                                  size: 16),
-                              color: isDark
-                                  ? AppColors.textHintDark
-                                  : AppColors.textHint,
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 12),
-                    ),
+                  AppSearchField(
+                    controller: _searchController,
+                    hint: AppStrings.searchApplicationPlaceholder,
+                    onChanged: (value) => setState(() => _searchQuery = value),
                   ),
-                ),
-              ),
-
-            // Notched Pill View Switcher (Daftar vs Kanban)
+                // Notched Pill View Switcher (Daftar vs Kanban)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-              child: NotchedPillCard<bool>(
+              child: NotchedPillCard(
                 items: [
                   NotchedPillItem(
-                    value: false,
                     label: AppStrings.listView,
                     icon: CupertinoIcons.list_bullet,
                   ),
                   NotchedPillItem(
-                    value: true,
                     label: AppStrings.kanbanBoard,
                     icon: CupertinoIcons.square_grid_2x2,
                   ),
                 ],
-                selectedValue: _isKanbanView,
-                onValueChanged: (val) => setState(() => _isKanbanView = val),
+                controller: _tabController,
               ),
             ),
 
@@ -427,7 +378,9 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
 
             // Content List / Kanban View
             Expanded(
-              child: _isLoading
+              child: SwipeableTabView(
+                controller: _tabController,
+                itemBuilder: (context, page) => _isLoading
                   ? const Center(
                       child: Padding(
                         padding: EdgeInsets.only(bottom: 60),
@@ -446,40 +399,43 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
                         )
                       : filtered.isEmpty
                           ? _buildEmptyState(isDark)
-                          : _isKanbanView
-                              ? _buildKanbanView(isDark)
-                              : RefreshIndicator(
-                              onRefresh: () =>
-                                  _loadApplications(forceRefresh: true),
-                              child: ListView.builder(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 4, 16, 150),
-                                itemCount: filtered.length,
-                                itemBuilder: (context, index) {
-                                  final app = filtered[index];
-                                  return ApplicationCard(
-                                    key: ValueKey('${app.id}_${app.isFavorite}'),
-                                    application: app,
-                                    onTap: () async {
-                                      closeSearch();
-                                      final updated =
-                                          await Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) =>
-                                              ApplicationDetailScreen(
-                                            applicationId: app.id,
-                                            repository: widget.repository,
-                                          ),
-                                        ),
-                                      );
-                                      if (updated == true) _loadApplications();
-                                    },
-                                    onToggleFavorite: () =>
-                                        _toggleFavorite(app),
-                                  );
-                                },
-                              ),
-                            ),
+                          : page == 1
+                                  ? _buildKanbanView(isDark, kanbanGroups)
+                                  : RefreshIndicator(
+                                      onRefresh: () =>
+                                          _loadApplications(forceRefresh: true),
+                                      child: ListView.builder(
+                                        key: const PageStorageKey('applications-list'),
+                                        primary: false,
+                                        padding:
+                                            const EdgeInsets.fromLTRB(16, 4, 16, 150),
+                                        itemCount: filtered.length,
+                                        itemBuilder: (context, index) {
+                                          final app = filtered[index];
+                                          return ApplicationCard(
+                                            key: ValueKey('${app.id}_${app.isFavorite}'),
+                                            application: app,
+                                            onTap: () async {
+                                              closeSearch();
+                                              final updated =
+                                                  await Navigator.of(context).push(
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      ApplicationDetailScreen(
+                                                    applicationId: app.id,
+                                                    repository: widget.repository,
+                                                  ),
+                                                ),
+                                              );
+                                              if (updated == true) _loadApplications();
+                                            },
+                                            onToggleFavorite: () =>
+                                                _toggleFavorite(app),
+                                          );
+                                        },
+                                      ),
+                                    ),
+              ),
             ),
           ],
         ),
@@ -580,13 +536,10 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
     bool isActive = false,
     VoidCallback? onTap,
   }) {
-    final isMono = ThemeManager.isMonochrome;
-    final activeBg = isMono
-        ? (isDark ? Colors.white : const Color(0xFF18181B))
-        : AppColors.pastelLavender;
-    final activeFg = isMono
-        ? (isDark ? const Color(0xFF18181B) : Colors.white)
-        : AppColors.textOnPastel;
+    final activeBg = isDark
+        ? (ThemeManager.isMonochrome ? Colors.white : AppColors.pastelLavender)
+        : const Color(0xFF18181B);
+    final activeFg = isDark ? AppColors.textOnPastel : Colors.white;
 
     return GestureDetector(
       onTap: onTap,
@@ -598,7 +551,7 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
               ? activeBg
               : (isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5)),
           shape: BoxShape.circle,
-          border: Border.all(
+          border: !isDark ? null : Border.all(
             color: isActive
                 ? activeBg
                 : (isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7)),
@@ -728,30 +681,53 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
     }
   }
 
-  Widget _buildKanbanView(bool isDark) {
+  bool _handleKanbanScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.horizontal) {
+      return false;
+    }
+    if (notification is ScrollStartNotification) {
+      _kanbanLeadingOverscroll =
+          notification.dragDetails != null && notification.metrics.extentBefore <= 1
+              ? 0 : null;
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null &&
+        notification.overscroll < 0 &&
+        _kanbanLeadingOverscroll != null) {
+      _kanbanLeadingOverscroll = _kanbanLeadingOverscroll! - notification.overscroll;
+    } else if (notification is ScrollUpdateNotification &&
+        notification.metrics.extentBefore > 1) {
+      _kanbanLeadingOverscroll = null;
+    } else if (notification is ScrollEndNotification) {
+      final distance = _kanbanLeadingOverscroll ?? 0;
+      _kanbanLeadingOverscroll = null;
+      if (distance >= 48) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _tabController.progress > .5) {
+            _tabController.select(context, 0);
+          }
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    }
+    return false;
+  }
+
+  Widget _buildKanbanView(
+    bool isDark,
+    Map<ApplicationStatus, List<JobApplication>> groups,
+  ) {
     final statuses = ApplicationStatus.values;
-    return ListView.builder(
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleKanbanScroll,
+      child: ListView.builder(
+      key: const PageStorageKey('applications-kanban'),
       scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
+      physics: const ClampingScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       itemCount: statuses.length,
       itemBuilder: (context, colIndex) {
         final status = statuses[colIndex];
-        final appsInStatus = _applications.where((a) {
-          final matchesFavorite = !_onlyFavorites || a.isFavorite;
-          final matchesSearch = _searchQuery.isEmpty ||
-              a.companyName
-                  .toLowerCase()
-                  .contains(_searchQuery.toLowerCase()) ||
-              a.positionTitle
-                  .toLowerCase()
-                  .contains(_searchQuery.toLowerCase()) ||
-              (a.location
-                      ?.toLowerCase()
-                      .contains(_searchQuery.toLowerCase()) ??
-                  false);
-          return a.status == status && matchesFavorite && matchesSearch;
-        }).toList();
+        final appsInStatus = groups[status] ?? const <JobApplication>[];
 
         final statusColor = StatusHelper.getStatusColor(status);
 
@@ -848,6 +824,8 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
                               ),
                             )
                           : ListView.builder(
+                              key: PageStorageKey(status),
+                              primary: false,
                               padding: const EdgeInsets.symmetric(
                                   vertical: 8, horizontal: 4),
                               itemCount: appsInStatus.length,
@@ -915,6 +893,7 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
           },
         );
       },
+    ),
     );
   }
 

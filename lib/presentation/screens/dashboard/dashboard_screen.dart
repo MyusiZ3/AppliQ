@@ -16,6 +16,7 @@ import '../../widgets/export_sheet.dart';
 import '../../widgets/empty_state_view.dart';
 import '../../widgets/metric_card.dart';
 import '../../widgets/notched_pill_card.dart';
+import '../../widgets/swipeable_tab_view.dart';
 import '../../widgets/appliq_loading.dart';
 import '../applications/application_form_screen.dart';
 
@@ -34,7 +35,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _allCompanies = false;
   Map<String, dynamic> _stats = {};
   bool _isLoading = true;
-  int _selectedTab = 0; // 0: Kategori Status, 1: Sistem & Portal
+  final _tabController = SwipeableTabController();
   StreamSubscription? _dataSub;
 
   @override
@@ -48,6 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _dataSub?.cancel();
     super.dispose();
   }
@@ -192,27 +194,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 // Notched Pill Selector (Directly under Header, exactly aligned with other screens)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                  child: NotchedPillCard<int>(
+                  child: NotchedPillCard(
                     items: [
                       NotchedPillItem(
-                        value: 0,
                         label: AppStrings.pipelineFunnel,
                         icon: CupertinoIcons.chart_pie_fill,
                       ),
                       NotchedPillItem(
-                        value: 1,
                         label: AppStrings.systemsAndPortals,
                         icon: CupertinoIcons.chart_bar_alt_fill,
                       ),
                     ],
-                    selectedValue: _selectedTab,
-                    onValueChanged: (val) => setState(() => _selectedTab = val),
+                    controller: _tabController,
                   ),
                 ),
 
                 // Content Area
                 Expanded(
-                  child: _isLoading
+                  child: SwipeableTabView(
+                    controller: _tabController,
+                    itemBuilder: (context, index) => _isLoading
                       ? const Center(
                           child: Padding(
                             padding: EdgeInsets.only(bottom: 60),
@@ -282,12 +283,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           : RefreshIndicator(
                               onRefresh: () => _loadStats(forceRefresh: true),
                               child: ListView(
+                                key: PageStorageKey(('analytics', index)),
+                                primary: false,
                                 physics: const AlwaysScrollableScrollPhysics(
                                     parent: BouncingScrollPhysics()),
                                 padding:
                                     const EdgeInsets.fromLTRB(16, 4, 16, 130),
                                 children: [
-                                  if (_selectedTab == 0) ...[
+                                  if (index == 0) ...[
                                     Column(
                                       children: [
                                         Container(
@@ -730,6 +733,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ],
                               ),
                             ),
+                  ),
                 ),
               ],
             ),

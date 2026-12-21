@@ -828,7 +828,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   return ElevatedButton.icon(
                                     onPressed: () {
                                       Navigator.pop(ctx);
-                                      AppUpdateService.triggerDownload(context, updateInfo);
+                                      AppUpdateService.showUpdateDialog(context, updateInfo);
                                     },
                                     icon: const Icon(CupertinoIcons.arrow_down_to_line_alt, size: 14),
                                     label: Text(

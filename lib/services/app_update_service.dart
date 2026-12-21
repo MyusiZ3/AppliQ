@@ -1,8 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
+import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:open_file_plus/open_file_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -146,13 +151,65 @@ class _UpdateLocalization {
   static String get downloadNotice {
     switch (_lang) {
       case AppLanguage.en:
-        return 'Direct APK package download from GitHub Releases';
+        return 'Seamless in-app APK download & direct installation';
       case AppLanguage.ja:
-        return 'GitHub ReleasesからAPKファイルを直接ダウンロード';
+        return 'アプリ内でAPKを直接ダウンロードしてインストール';
       case AppLanguage.ko:
-        return 'GitHub Releases에서 APK 패키지 직접 다운로드';
+        return '앱 내에서 APK 자동 다운로드 및 바로 설치';
       case AppLanguage.id:
-        return 'Unduh langsung paket APK dari GitHub Releases';
+        return 'Unduh & pasang pembaruan langsung di dalam aplikasi';
+    }
+  }
+
+  static String get downloadingLabel {
+    switch (_lang) {
+      case AppLanguage.en:
+        return 'Downloading update...';
+      case AppLanguage.ja:
+        return 'アップデートをダウンロード中...';
+      case AppLanguage.ko:
+        return '업데이트 다운로드 중...';
+      case AppLanguage.id:
+        return 'Mengunduh pembaruan...';
+    }
+  }
+
+  static String get openingInstallerLabel {
+    switch (_lang) {
+      case AppLanguage.en:
+        return 'Opening installer...';
+      case AppLanguage.ja:
+        return 'インストーラーを起動中...';
+      case AppLanguage.ko:
+        return '설치 관리자 여는 중...';
+      case AppLanguage.id:
+        return 'Membuka pemasang APK...';
+    }
+  }
+
+  static String get installPermNeeded {
+    switch (_lang) {
+      case AppLanguage.en:
+        return 'Install unknown apps permission is required to update in-app.';
+      case AppLanguage.ja:
+        return 'アプリ内アップデートには不明なアプリのインストール権限が必要です。';
+      case AppLanguage.ko:
+        return '인앱 업데이트를 위해 알 수 없는 앱 설치 권한이 필요합니다.';
+      case AppLanguage.id:
+        return 'Izin pemasangan aplikasi dibutuhkan untuk update langsung di dalam app.';
+    }
+  }
+
+  static String installFailed(String msg) {
+    switch (_lang) {
+      case AppLanguage.en:
+        return 'Failed to launch installer: $msg';
+      case AppLanguage.ja:
+        return 'インストーラーの起動に失敗しました: $msg';
+      case AppLanguage.ko:
+        return '설치 관리자를 열 수 없습니다: $msg';
+      case AppLanguage.id:
+        return 'Gagal membuka pemasang APK: $msg';
     }
   }
 
@@ -224,13 +281,13 @@ class _UpdateLocalization {
   static String get checkError {
     switch (_lang) {
       case AppLanguage.en:
-        return 'Unable to check for updates. Please check your internet connection.';
+        return 'Unable to connect. Please check your internet connection.';
       case AppLanguage.ja:
-        return 'アップデートを確認できません。インターネット接続を確認してください。';
+        return '接続できません。インターネット接続を確認してください。';
       case AppLanguage.ko:
-        return '업데이트를 확인할 수 없습니다. 인터넷 연결을 확인해 주세요.';
+        return '연결할 수 없습니다. 인터넷 연결을 확인해 주세요.';
       case AppLanguage.id:
-        return 'Tidak dapat memeriksa pembaruan. Silakan periksa koneksi internet Anda.';
+        return 'Tidak dapat terhubung. Silakan periksa koneksi internet Anda.';
     }
   }
 
@@ -257,6 +314,17 @@ class AppUpdateService {
 
   /// Notifier status pembaruan aplikasi yang dapat di-listen oleh UI (misal ProfileScreen)
   static final ValueNotifier<AppUpdateInfo?> updateInfoNotifier = ValueNotifier(null);
+
+  /// State unduhan in-app (persis pola MyDuitGweh)
+  static final ValueNotifier<bool> isDownloading = ValueNotifier<bool>(false);
+  static final ValueNotifier<double> downloadProgress = ValueNotifier<double>(0);
+
+  static const Set<String> _allowedDownloadHosts = {
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+    'myusiz3.github.io',
+  };
 
   /// Parse string versi SemVer (misal "v1.0.7" atau "1.0.7+1") menjadi `List<int>` [major, minor, patch]
   static List<int> parseSemVer(String raw) {
@@ -302,10 +370,15 @@ class AppUpdateService {
     return (latest[2] - current[2]).clamp(0, 99);
   }
 
-  /// Mengambil data rilis dari GitHub Releases API
+  /// Mengambil data rilis dengan multi-source fallback (bebas GitHub API rate-limit)
   static Future<AppUpdateInfo?> fetchUpdateInfo() async {
+    final currentVersion = AppConfig.appVersion;
+
+    // Source 1: GitHub Releases REST API (lengkap dengan changelog & daftar rilis)
     try {
-      final url = Uri.parse('https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=15');
+      final url = Uri.parse(
+        'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=15',
+      );
       final response = await http.get(
         url,
         headers: {
@@ -314,85 +387,164 @@ class AppUpdateService {
         },
       ).timeout(const Duration(seconds: 8));
 
-      if (response.statusCode != 200) {
-        return null;
-      }
+      if (response.statusCode == 200) {
+        final List<dynamic> releases = json.decode(response.body);
+        if (releases.isNotEmpty) {
+          final latest = releases.first as Map<String, dynamic>;
+          final rawTag = latest['tag_name']?.toString() ?? '';
+          final latestTag = rawTag.startsWith('v') || rawTag.startsWith('V')
+              ? rawTag.substring(1)
+              : rawTag;
 
-      final List<dynamic> releases = json.decode(response.body);
-      if (releases.isEmpty) {
-        return null;
-      }
+          if (latestTag.isNotEmpty) {
+            int newerReleasesCount = 0;
+            for (final rel in releases) {
+              if (rel is Map<String, dynamic>) {
+                final t = rel['tag_name']?.toString() ?? '';
+                if (compareSemVer(t, currentVersion) > 0) {
+                  newerReleasesCount++;
+                }
+              }
+            }
 
-      final latest = releases.first as Map<String, dynamic>;
-      final rawTag = latest['tag_name']?.toString() ?? '';
-      final latestTag = rawTag.startsWith('v') || rawTag.startsWith('V')
-          ? rawTag.substring(1)
-          : rawTag;
+            final currentSemVer = parseSemVer(currentVersion);
+            final latestSemVer = parseSemVer(latestTag);
+            final semVerGap = calculateSemVerGap(currentSemVer, latestSemVer);
+            final versionGap = math.max(newerReleasesCount, semVerGap);
+            final isUpdateAvailable =
+                compareSemVer(latestTag, currentVersion) > 0;
+            final isForceUpdate = isUpdateAvailable && versionGap >= 3;
 
-      final currentVersion = AppConfig.appVersion;
+            String downloadUrl = '';
+            final assets = latest['assets'] as List<dynamic>?;
+            if (assets != null && assets.isNotEmpty) {
+              for (final asset in assets) {
+                final name = asset['name']?.toString().toLowerCase() ?? '';
+                if (name.endsWith('.apk')) {
+                  downloadUrl =
+                      asset['browser_download_url']?.toString() ?? '';
+                  break;
+                }
+              }
+            }
 
-      // 1. Hitung berapa banyak rilis yang ada di atas versi lokal
-      int newerReleasesCount = 0;
-      for (final rel in releases) {
-        if (rel is Map<String, dynamic>) {
-          final t = rel['tag_name']?.toString() ?? '';
-          if (compareSemVer(t, currentVersion) > 0) {
-            newerReleasesCount++;
+            if (downloadUrl.isEmpty) {
+              downloadUrl =
+                  'https://github.com/$_repoOwner/$_repoName/releases/download/$rawTag/AppliQ-$rawTag-release.apk';
+            }
+
+            final releaseUrl = latest['html_url']?.toString() ??
+                'https://github.com/$_repoOwner/$_repoName/releases';
+            final changelog = (latest['body']?.toString() ?? '').trim();
+
+            final info = AppUpdateInfo(
+              latestVersion: latestTag,
+              currentVersion: currentVersion,
+              versionGap: versionGap,
+              isForceUpdate: isForceUpdate,
+              isUpdateAvailable: isUpdateAvailable,
+              changelog: changelog.isNotEmpty
+                  ? changelog
+                  : _UpdateLocalization.defaultChangelog,
+              downloadUrl: downloadUrl,
+              releaseUrl: releaseUrl,
+            );
+            updateInfoNotifier.value = info;
+            return info;
           }
         }
       }
-
-      // 2. Hitung jarak semver matematis
-      final currentSemVer = parseSemVer(currentVersion);
-      final latestSemVer = parseSemVer(latestTag);
-      final semVerGap = calculateSemVerGap(currentSemVer, latestSemVer);
-
-      // Ambil gap terbesar untuk keamanan
-      final versionGap = math.max(newerReleasesCount, semVerGap);
-      final isUpdateAvailable = compareSemVer(latestTag, currentVersion) > 0;
-      final isForceUpdate = isUpdateAvailable && versionGap >= 3;
-
-      // 3. Cari URL direct download APK dari assets
-      String downloadUrl = '';
-      final assets = latest['assets'] as List<dynamic>?;
-      if (assets != null && assets.isNotEmpty) {
-        for (final asset in assets) {
-          final name = asset['name']?.toString().toLowerCase() ?? '';
-          if (name.endsWith('.apk')) {
-            downloadUrl = asset['browser_download_url']?.toString() ?? '';
-            break;
-          }
-        }
-      }
-
-      if (downloadUrl.isEmpty) {
-        // Fallback standar ke format GitHub Releases (AppliQ-vX.X.X-release.apk)
-        downloadUrl = 'https://github.com/$_repoOwner/$_repoName/releases/download/$rawTag/AppliQ-$rawTag-release.apk';
-      }
-
-      final releaseUrl = latest['html_url']?.toString() ??
-          'https://github.com/$_repoOwner/$_repoName/releases';
-
-      final changelog = (latest['body']?.toString() ?? '').trim();
-
-      final info = AppUpdateInfo(
-        latestVersion: latestTag,
-        currentVersion: currentVersion,
-        versionGap: versionGap,
-        isForceUpdate: isForceUpdate,
-        isUpdateAvailable: isUpdateAvailable,
-        changelog: changelog.isNotEmpty
-            ? changelog
-            : _UpdateLocalization.defaultChangelog,
-        downloadUrl: downloadUrl,
-        releaseUrl: releaseUrl,
-      );
-
-      updateInfoNotifier.value = info;
-      return info;
     } catch (_) {
-      return null;
+      // Lanjut ke Source 2 jika API rate-limited (403) atau gagal
     }
+
+    // Source 2: GitHub Releases web redirect (bebas API rate-limit)
+    try {
+      final latestWebUrl = Uri.parse(
+        'https://github.com/$_repoOwner/$_repoName/releases/latest',
+      );
+      final webResponse = await http.get(
+        latestWebUrl,
+        headers: {'User-Agent': 'AppliQ-Mobile-App'},
+      ).timeout(const Duration(seconds: 8));
+
+      if (webResponse.statusCode == 200) {
+        String? detectedVersion;
+
+        // Cek final redirected URL (/releases/tag/v1.0.9)
+        final finalPath = webResponse.request?.url.path ?? '';
+        final pathMatch =
+            RegExp(r'/releases/tag/v?(\d+\.\d+\.\d+)').firstMatch(finalPath);
+        if (pathMatch != null) {
+          detectedVersion = pathMatch.group(1);
+        }
+
+        // Fallback: ekstrak dari body HTML
+        if (detectedVersion == null) {
+          final bodyMatch = RegExp(
+            r'/MyusiZ3/AppliQ/releases/tag/v?(\d+\.\d+\.\d+)',
+            caseSensitive: false,
+          ).firstMatch(webResponse.body);
+          detectedVersion = bodyMatch?.group(1);
+        }
+
+        if (detectedVersion != null && detectedVersion.isNotEmpty) {
+          return _buildFallbackUpdateInfo(currentVersion, detectedVersion);
+        }
+      }
+    } catch (_) {
+      // Lanjut ke Source 3
+    }
+
+    // Source 3: Landing Page GitHub Pages (bebas rate-limit & CDN cepat)
+    try {
+      final pagesUrl = Uri.parse('https://myusiz3.github.io/AppliQ/');
+      final pagesRes = await http.get(
+        pagesUrl,
+        headers: {'User-Agent': 'AppliQ-Mobile-App'},
+      ).timeout(const Duration(seconds: 8));
+
+      if (pagesRes.statusCode == 200) {
+        final match = RegExp(r'releases/download/v(\d+\.\d+\.\d+)/')
+            .firstMatch(pagesRes.body);
+        final detectedVersion = match?.group(1);
+        if (detectedVersion != null && detectedVersion.isNotEmpty) {
+          return _buildFallbackUpdateInfo(currentVersion, detectedVersion);
+        }
+      }
+    } catch (_) {
+      // Semua source gagal (koneksi bermasalah / offline)
+    }
+
+    return null;
+  }
+
+  static AppUpdateInfo _buildFallbackUpdateInfo(
+    String currentVersion,
+    String latestVersion,
+  ) {
+    final currentSemVer = parseSemVer(currentVersion);
+    final latestSemVer = parseSemVer(latestVersion);
+    final versionGap = calculateSemVerGap(currentSemVer, latestSemVer);
+    final isUpdateAvailable =
+        compareSemVer(latestVersion, currentVersion) > 0;
+    final isForceUpdate = isUpdateAvailable && versionGap >= 3;
+    final rawTag = 'v$latestVersion';
+
+    final info = AppUpdateInfo(
+      latestVersion: latestVersion,
+      currentVersion: currentVersion,
+      versionGap: versionGap,
+      isForceUpdate: isForceUpdate,
+      isUpdateAvailable: isUpdateAvailable,
+      changelog: _UpdateLocalization.defaultChangelog,
+      downloadUrl:
+          'https://github.com/$_repoOwner/$_repoName/releases/download/$rawTag/AppliQ-$rawTag-release.apk',
+      releaseUrl:
+          'https://github.com/$_repoOwner/$_repoName/releases/tag/$rawTag',
+    );
+    updateInfoNotifier.value = info;
+    return info;
   }
 
   /// Mengecek pembaruan aplikasi dan menampilkan dialog jika tersedia.
@@ -455,6 +607,11 @@ class AppUpdateService {
   }
 
   /// Menampilkan popup modal pembaruan (Neo-Pastel Design)
+  static void showUpdateDialog(BuildContext context, AppUpdateInfo info) {
+    _showUpdateDialog(context, info);
+  }
+
+  /// Menampilkan popup modal pembaruan (Neo-Pastel Design)
   static void _showUpdateDialog(BuildContext context, AppUpdateInfo info) {
     showGeneralDialog(
       context: context,
@@ -463,9 +620,14 @@ class AppUpdateService {
       barrierColor: Colors.black54,
       transitionDuration: const Duration(milliseconds: 250),
       pageBuilder: (dialogContext, anim1, anim2) {
-        return PopScope(
-          canPop: !info.isForceUpdate,
-          child: _UpdateDialogContent(info: info),
+        return ValueListenableBuilder<bool>(
+          valueListenable: isDownloading,
+          builder: (_, downloading, __) {
+            return PopScope(
+              canPop: !info.isForceUpdate && !downloading,
+              child: _UpdateDialogContent(info: info),
+            );
+          },
         );
       },
       transitionBuilder: (ctx, anim1, anim2, child) {
@@ -487,16 +649,115 @@ class AppUpdateService {
     await prefs.setString(_snoozeVersionKey, latestVersion);
   }
 
-  /// Memulai proses download APK langsung ke browser/download manager perangkat
-  static Future<void> triggerDownload(BuildContext context, AppUpdateInfo info) async {
+  /// Memulai proses download & install APK langsung di dalam aplikasi (pola MyDuitGweh)
+  static Future<void> triggerDownload(
+    BuildContext context,
+    AppUpdateInfo info,
+  ) async {
+    if (isDownloading.value) return;
+
     try {
-      final uri = Uri.parse(info.downloadUrl);
-      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!launched) {
-        final fallbackUri = Uri.parse(info.releaseUrl);
-        await launchUrl(fallbackUri, mode: LaunchMode.externalApplication);
+      final parsedUri = Uri.tryParse(info.downloadUrl.trim());
+      final isTrustedHost = parsedUri != null &&
+          parsedUri.scheme.toLowerCase() == 'https' &&
+          _allowedDownloadHosts.contains(parsedUri.host.toLowerCase());
+
+      if (!isTrustedHost) {
+        if (context.mounted) {
+          UIHelper.showErrorSnackBar(context, _UpdateLocalization.downloadError);
+        }
+        return;
+      }
+
+      if (!Platform.isAndroid) {
+        final launched = await launchUrl(
+          parsedUri,
+          mode: LaunchMode.externalApplication,
+        );
+        if (!launched) {
+          await launchUrl(
+            Uri.parse(info.releaseUrl),
+            mode: LaunchMode.externalApplication,
+          );
+        }
+        return;
+      }
+
+      // 1. Cek / minta izin install packages di Android
+      var status = await Permission.requestInstallPackages.status;
+      if (status.isDenied) {
+        status = await Permission.requestInstallPackages.request();
+      }
+
+      if (!status.isGranted) {
+        if (context.mounted) {
+          UIHelper.showErrorSnackBar(
+            context,
+            _UpdateLocalization.installPermNeeded,
+          );
+          if (status.isPermanentlyDenied) {
+            await openAppSettings();
+          }
+        }
+        return;
+      }
+
+      isDownloading.value = true;
+      downloadProgress.value = 0;
+
+      // 2. Unduh APK ke temporary directory (aman untuk Android 11+)
+      final directory = await getTemporaryDirectory();
+      final savePath =
+          '${directory.path}/AppliQ-v${info.latestVersion}-release.apk';
+      final oldFile = File(savePath);
+      if (await oldFile.exists()) {
+        await oldFile.delete();
+      }
+
+      final dio = Dio(
+        BaseOptions(
+          followRedirects: true,
+          maxRedirects: 5,
+          connectTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(minutes: 5),
+          headers: {'User-Agent': 'AppliQ-Mobile-App'},
+        ),
+      );
+
+      final downloadUrl = info.downloadUrl.contains('?')
+          ? '${info.downloadUrl}&t=${DateTime.now().millisecondsSinceEpoch}'
+          : '${info.downloadUrl}?t=${DateTime.now().millisecondsSinceEpoch}';
+
+      await dio.download(
+        downloadUrl,
+        savePath,
+        onReceiveProgress: (received, total) {
+          if (total > 0) {
+            downloadProgress.value = (received / total).clamp(0.0, 1.0);
+          } else {
+            downloadProgress.value = -1.0;
+          }
+        },
+      );
+
+      downloadProgress.value = 1.0;
+      isDownloading.value = false;
+
+      // 3. Langsung buka installer Android native via FileProvider
+      final result = await OpenFile.open(
+        savePath,
+        type: 'application/vnd.android.package-archive',
+      );
+
+      if (result.type != ResultType.done && context.mounted) {
+        UIHelper.showErrorSnackBar(
+          context,
+          _UpdateLocalization.installFailed(result.message),
+        );
       }
     } catch (_) {
+      isDownloading.value = false;
+      downloadProgress.value = 0;
       if (context.mounted) {
         UIHelper.showErrorSnackBar(
           context,
@@ -770,69 +1031,173 @@ class _UpdateDialogContent extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
-                // Action Buttons
-                ElevatedButton(
-                  onPressed: () {
-                    AppUpdateService.triggerDownload(context, info);
-                    if (!info.isForceUpdate) {
-                      Navigator.of(context).pop();
-                    }
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isMono
-                        ? (isDark ? Colors.white : const Color(0xFF18181B))
-                        : (info.isForceUpdate ? AppColors.expense : AppColors.primary),
-                    foregroundColor: isMono
-                        ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                        : Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(CupertinoIcons.arrow_down_to_line_alt, size: 16),
-                      const SizedBox(width: 8),
-                      Text(
-                        _UpdateLocalization.updateBtn(info.isForceUpdate),
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                // Action Buttons / In-App Download Progress
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppUpdateService.isDownloading,
+                  builder: (context, downloading, _) {
+                    final primaryBg = info.isForceUpdate
+                        ? (isMono
+                            ? (isDark ? Colors.white : const Color(0xFF18181B))
+                            : AppColors.expense)
+                        : (isMono
+                            ? (isDark ? Colors.white : const Color(0xFF18181B))
+                            : (isDark
+                                ? AppColors.pastelLime
+                                : const Color(0xFF18181B)));
+                    final primaryFg = info.isForceUpdate
+                        ? (isMono
+                            ? (isDark ? const Color(0xFF18181B) : Colors.white)
+                            : Colors.white)
+                        : (isMono
+                            ? (isDark ? const Color(0xFF18181B) : Colors.white)
+                            : (isDark ? AppColors.textOnPastel : Colors.white));
 
-                // Tombol Nanti Saja (Hanya jika bukan force update)
-                if (!info.isForceUpdate) ...[
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: () async {
-                      await AppUpdateService.snoozeUpdate(info.latestVersion);
-                      if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: Text(
-                      _UpdateLocalization.laterBtn,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.textHintDark : AppColors.textHint,
-                      ),
-                    ),
-                  ),
-                ],
+                    if (downloading) {
+                      return ValueListenableBuilder<double>(
+                        valueListenable: AppUpdateService.downloadProgress,
+                        builder: (context, progress, _) {
+                          final isIndeterminate = progress < 0;
+                          final pct = isIndeterminate
+                              ? ''
+                              : '${(progress * 100).round()}%';
+                          final barColor = isMono
+                              ? (isDark
+                                  ? Colors.white
+                                  : const Color(0xFF18181B))
+                              : (isDark
+                                  ? AppColors.pastelLime
+                                  : const Color(0xFF18181B));
+
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 14),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: borderColor, width: 0.8),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      progress >= 1.0
+                                          ? _UpdateLocalization
+                                              .openingInstallerLabel
+                                          : _UpdateLocalization
+                                              .downloadingLabel,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: titleColor,
+                                      ),
+                                    ),
+                                    if (pct.isNotEmpty)
+                                      Text(
+                                        pct,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: barColor,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(100),
+                                  child: LinearProgressIndicator(
+                                    value: isIndeterminate ? null : progress,
+                                    minHeight: 7,
+                                    backgroundColor: isDark
+                                        ? Colors.white.withValues(alpha: 0.1)
+                                        : Colors.black.withValues(alpha: 0.08),
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                        barColor),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      );
+                    }
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ElevatedButton(
+                          onPressed: () {
+                            AppUpdateService.triggerDownload(context, info);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: primaryBg,
+                            foregroundColor: primaryFg,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                CupertinoIcons.arrow_down_to_line_alt,
+                                size: 16,
+                                color: primaryFg,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _UpdateLocalization.updateBtn(
+                                    info.isForceUpdate),
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: primaryFg,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Tombol Nanti Saja (Hanya jika bukan force update)
+                        if (!info.isForceUpdate) ...[
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: () async {
+                              await AppUpdateService.snoozeUpdate(
+                                  info.latestVersion);
+                              if (context.mounted) {
+                                Navigator.of(context).pop();
+                              }
+                            },
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: Text(
+                              _UpdateLocalization.laterBtn,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? AppColors.textHintDark
+                                    : AppColors.textHint,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
               ],
             ),
           ),

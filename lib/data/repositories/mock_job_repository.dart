@@ -312,6 +312,10 @@ class MockJobRepository implements JobRepository {
   }
 
   @override
+  Future<JobApplication> updateApplicationStatus(JobApplication application) =>
+      updateApplication(application);
+
+  @override
   Future<JobApplication> updateApplication(JobApplication application) async {
     final index = _applications.indexWhere((a) => a.id == application.id);
     if (index != -1) {

@@ -440,7 +440,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                       setState(() => _application = updated);
 
                       try {
-                        final saved = await widget.repository.updateApplication(updated);
+                        final saved = await widget.repository
+                            .updateApplicationStatus(updated);
                         if (mounted) {
                           setState(() => _application = saved);
                           UIHelper.showSuccessSnackBar(
@@ -449,7 +450,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                           );
                         }
                       } catch (e) {
-                        if (mounted) UIHelper.handleError(context, e);
+                        if (mounted) await UIHelper.showStatusWriteError(context, e);
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -507,7 +508,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
     });
 
     try {
-      final saved = await widget.repository.updateApplication(updated);
+      final saved = await widget.repository.updateApplicationStatus(updated);
       if (mounted) {
         setState(() {
           _application = saved;
@@ -525,7 +526,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _application = prevApp);
-        UIHelper.handleError(context, e);
+        await UIHelper.showStatusWriteError(context, e);
       }
     }
   }

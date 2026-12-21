@@ -179,8 +179,9 @@ enum ApplicationStatus {
   const ApplicationStatus(this.label);
 
   static ApplicationStatus fromString(String val) {
+    final normalized = val.trim().toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
     return ApplicationStatus.values.firstWhere(
-      (e) => e.label.toLowerCase() == val.trim().toLowerCase(),
+      (e) => e.name.toLowerCase() == normalized,
       orElse: () => ApplicationStatus.applied,
     );
   }

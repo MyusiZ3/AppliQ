@@ -640,7 +640,7 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
     });
 
     try {
-      await widget.repository.updateApplication(updatedApp);
+      await widget.repository.updateApplicationStatus(updatedApp);
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -663,7 +663,7 @@ class _ApplicationsListScreenState extends State<ApplicationsListScreen> {
                     _applications[idx] = revertedApp;
                   }
                 });
-                await widget.repository.updateApplication(revertedApp);
+                await widget.repository.updateApplicationStatus(revertedApp);
               },
             ),
           ),

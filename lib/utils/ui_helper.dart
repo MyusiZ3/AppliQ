@@ -9,6 +9,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/constants/app_colors.dart';
 import '../core/utils/network_helper.dart';
+import '../data/repositories/job_repository.dart';
+import 'language_manager.dart';
 import 'navigator_key.dart';
 import 'theme_manager.dart';
 
@@ -284,6 +286,9 @@ class UIHelper {
             : 'Tabel database belum ditemukan. Silakan jalankan script SQL di Supabase.';
       } else if (error.code == '42501' || error.message.toLowerCase().contains('row-level security') || error.message.toLowerCase().contains('permission denied')) {
         return 'Akses ditolak. Pastikan Anda memiliki izin untuk mengakses data ini.';
+      } else if (error.code == '22P02' &&
+          error.message.toLowerCase().contains('application_status_type')) {
+        return 'Status ini belum tersedia di database. Hubungi pengelola aplikasi.';
       } else if (error.code == '42703') {
         return kReleaseMode
             ? 'Terjadi ketidaksesuaian versi data. Silakan perbarui aplikasi.'
@@ -312,6 +317,80 @@ class UIHelper {
       return 'Terjadi kendala pada sistem. Silakan coba lagi.';
     }
     return str;
+  }
+
+  static Future<void> showStatusWriteError(
+    BuildContext context,
+    Object error,
+  ) async {
+    if (error is! ApplicationStatusWriteException) {
+      handleError(context, error);
+      return;
+    }
+
+    String redact(String? value) {
+      final text = value?.trim() ?? '';
+      if (text.isEmpty) return '—';
+      if (RegExp(r'(failing|violating) row|row contains',
+              caseSensitive: false)
+          .hasMatch(text)) {
+        return '[row data hidden]';
+      }
+      return text
+          .replaceAllMapped(
+            RegExp(r'(Key \([^)]+\)=)\([^\n]*\)', caseSensitive: false),
+            (match) => '${match[1]}([hidden])',
+          )
+          .replaceAll(
+            RegExp(
+              r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b',
+              caseSensitive: false,
+            ),
+            '[id hidden]',
+          )
+          .replaceAll(
+            RegExp(r'\b[^\s@]+@[^\s@]+\.[^\s@]+\b'),
+            '[email hidden]',
+          );
+    }
+
+    final report = [
+      'PATCH job_applications',
+      'Code: ${redact(error.code)}',
+      'Message: ${redact(error.message)}',
+      'Details: ${redact(error.details)}',
+      'Hint: ${redact(error.hint)}',
+      'Payload: ${error.payload}',
+    ].join('\n');
+    if (kDebugMode) debugPrint(report);
+    final english = LanguageManager.isEnglish;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(english ? 'Could not save status' : 'Status gagal disimpan'),
+        content: SingleChildScrollView(child: SelectableText(report)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(english ? 'Close' : 'Tutup'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (!dialogContext.mounted) return;
+              Navigator.of(dialogContext).pop();
+              if (context.mounted) {
+                showSuccessSnackBar(
+                  context,
+                  english ? 'Details copied' : 'Rincian disalin',
+                );
+              }
+            },
+            child: Text(english ? 'Copy details' : 'Salin rincian'),
+          ),
+        ],
+      ),
+    );
   }
 
   static void handleError(BuildContext context, dynamic error) {

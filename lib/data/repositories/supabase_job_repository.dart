@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../../services/background_notification_service.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
@@ -369,13 +370,22 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
-  Future<JobApplication> updateApplication(JobApplication application) async {
-    final currentStages = Set<String>.from(application.reachedStages);
-    currentStages.add('applied');
-    final cleanStatus = application.status.name.toLowerCase();
-    currentStages.add(cleanStatus);
-    final updatedStagesList = currentStages.toList();
+  Future<JobApplication> updateApplicationStatus(JobApplication application) {
+    return _persistApplicationUpdate(application, {
+      'status': application.status.label,
+      'reached_stages': _applicationStages(application),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }, diagnoseStatus: true);
+  }
 
+  List<String> _applicationStages(JobApplication application) => {
+        ...application.reachedStages,
+        'applied',
+        application.status.name.toLowerCase(),
+      }.toList();
+
+  @override
+  Future<JobApplication> updateApplication(JobApplication application) async {
     final updateData = <String, dynamic>{
       'company_name': application.companyName,
       'position_title': application.positionTitle,
@@ -393,19 +403,56 @@ class SupabaseJobRepository implements JobRepository {
       'cv_file_url': application.cvFileUrl,
       'cv_file_name': application.cvFileName,
       'is_favorite': application.isFavorite,
-      'reached_stages': updatedStagesList,
+      'reached_stages': _applicationStages(application),
       'updated_at': DateTime.now().toIso8601String(),
     };
 
+    return _persistApplicationUpdate(application, updateData);
+  }
+
+  Future<JobApplication> _persistApplicationUpdate(
+    JobApplication application,
+    Map<String, dynamic> updateData, {
+    bool diagnoseStatus = false,
+  }) async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) throw Exception('Pengguna belum terautentikasi');
 
-    final response = await _writeApplication(application, updateData, (data) =>
-      _supabase.from('job_applications').update(data)
-        .eq('id', application.id).eq('user_id', userId).select().maybeSingle());
+    Map<String, dynamic> attemptedData = updateData;
+    final Map<String, dynamic> response;
+    try {
+      response = await _writeApplication(
+        application,
+        updateData,
+        (data) {
+          attemptedData = data;
+          return _supabase
+              .from('job_applications')
+              .update(data)
+              .eq('id', application.id)
+              .eq('user_id', userId)
+              .select()
+              .single();
+        },
+      );
+    } on PostgrestException catch (error) {
+      if (!diagnoseStatus) rethrow;
+      throw ApplicationStatusWriteException(
+        code: error.code,
+        message: error.message,
+        details: error.details?.toString(),
+        hint: error.hint,
+        payload: jsonEncode({
+          for (final field in ['status', 'reached_stages', 'updated_at'])
+            if (attemptedData.containsKey(field)) field: attemptedData[field],
+        }),
+      );
+    }
+    final saved = JobApplication.fromJson(response);
+    final result = response.containsKey('reached_stages')
+        ? saved
+        : saved.copyWith(reachedStages: _applicationStages(application));
 
-    final result = response != null ? JobApplication.fromJson(response) : application;
-    
     // Update local & disk cache directly
     if (_cachedApplications != null) {
       final index = _cachedApplications!.indexWhere((a) => a.id == result.id);
@@ -468,37 +515,58 @@ class SupabaseJobRepository implements JobRepository {
 
   final Set<String> _inFlightFavoriteToggles = {};
 
-  // An older installation may have both the old enum and no employment_type.
-  // Retry only rejected writes, once for each compatibility adjustment.
-  Future<T> _writeApplication<T>(JobApplication application,Map<String,dynamic> values,
-      Future<T> Function(Map<String,dynamic>) write) async {
-    final data=Map<String,dynamic>.of(values);
-    var legacyEnums=false;
-    while(true){
+  // Retry only the field reported by PostgreSQL. Older deployments may
+  // lack an optional column or use different spellings for enum values.
+  Future<T> _writeApplication<T>(
+    JobApplication application,
+    Map<String, dynamic> values,
+    Future<T> Function(Map<String, dynamic>) write,
+  ) async {
+    final data = Map<String, dynamic>.of(values);
+    final legacyStatuses = ['No response', 'no_response', 'noresponse'].iterator;
+    while (true) {
       try {
-        return await NetworkHelper.runWithRetry(()=>write(data));
-      } on PostgrestException catch(e) {
-        if((e.code=='PGRST204' || e.code=='42703') && e.message.contains('employment_type')
-            && data.containsKey('employment_type')) {
-          data.remove('employment_type');
-        } else if(!legacyEnums && _isEnumMismatchError(e)){
-          legacyEnums=true;
-          data['work_system']=application.workSystem.legacyDbLabel;
-          data['job_portal']=application.jobPortal.legacyDbLabel;
-          data['job_portal_custom']=application.jobPortal.encodeFallbackCustom(application.jobPortalCustom);
-        } else {
-          rethrow;
+        return await NetworkHelper.runWithRetry(() => write(data));
+      } on PostgrestException catch (error) {
+        final message = error.message.toLowerCase();
+        if (error.code == 'PGRST204' || error.code == '42703') {
+          final missing = ['employment_type', 'reached_stages']
+              .where(
+                (column) => data.containsKey(column) &&
+                    (message.contains("'$column'") ||
+                        message.contains('"$column"')),
+              )
+              .firstOrNull;
+          if (missing != null) {
+            data.remove(missing);
+            continue;
+          }
         }
+        if (error.code == '22P02') {
+          if (message.contains('application_status_type') &&
+              application.status == ApplicationStatus.noResponse &&
+              legacyStatuses.moveNext()) {
+            data['status'] = legacyStatuses.current;
+            continue;
+          }
+          if (message.contains('work_system_type') &&
+              data.containsKey('work_system') &&
+              data['work_system'] != application.workSystem.legacyDbLabel) {
+            data['work_system'] = application.workSystem.legacyDbLabel;
+            continue;
+          }
+          if (message.contains('job_portal_type') &&
+              data.containsKey('job_portal') &&
+              data['job_portal'] != application.jobPortal.legacyDbLabel) {
+            data['job_portal'] = application.jobPortal.legacyDbLabel;
+            data['job_portal_custom'] =
+                application.jobPortal.encodeFallbackCustom(application.jobPortalCustom);
+            continue;
+          }
+        }
+        rethrow;
       }
     }
-  }
-
-  bool _isEnumMismatchError(PostgrestException e) {
-    final msg = e.message.toLowerCase();
-    return e.code == '22P02' ||
-        msg.contains('invalid input value for enum') ||
-        msg.contains('job_portal_type') ||
-        msg.contains('work_system_type');
   }
 
   @override

@@ -16,6 +16,7 @@ abstract class JobRepository {
   Future<List<JobApplication>> getApplications({bool forceRefresh = false});
   Future<JobApplication> createApplication(JobApplication application);
   Future<JobApplication> updateApplication(JobApplication application);
+  Future<JobApplication> updateApplicationStatus(JobApplication application);
   Future<void> renameCompany(List<JobApplication> roles,String name);
   Future<void> deleteApplication(String id);
   Future<void> toggleFavorite(String id);
@@ -37,4 +38,21 @@ abstract class JobRepository {
   // Reactive Data Stream
   Stream<void> get dataChanges;
   void notifyDataChanged();
+}
+
+/// Details from a rejected status write, without application or account IDs.
+class ApplicationStatusWriteException implements Exception {
+  const ApplicationStatusWriteException({
+    required this.code,
+    required this.message,
+    required this.details,
+    required this.hint,
+    required this.payload,
+  });
+
+  final String? code;
+  final String message;
+  final String? details;
+  final String? hint;
+  final String payload;
 }

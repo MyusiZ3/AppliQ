@@ -249,6 +249,10 @@ UPDATE public.job_applications
 SET reached_stages = jsonb_build_array('applied', lower(status::text))
 WHERE reached_stages IS NULL OR reached_stages = '[]'::jsonb;
 
+-- Jalankan ALTER TYPE ini sebagai perintah terpisah pada database lama
+-- sebelum memakai nilai baru di UPDATE atau fungsi statistik.
+ALTER TYPE public.application_status_type ADD VALUE IF NOT EXISTS 'No Response';
+
 -- Sinkronisasi enum job_portal_type & work_system_type dengan opsi portal & sistem kerja terbaru
 ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Kalibrr';
 ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Dealls';

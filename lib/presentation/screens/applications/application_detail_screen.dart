@@ -1,3 +1,4 @@
+import '../../widgets/expandable_notes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
@@ -1578,9 +1579,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                             MainAxisAlignment.spaceBetween,
                                         children: [
                                           Text(
-                                            LanguageManager.isEnglish
-                                                ? DateFormat('dd MMM yyyy, HH:mm').format(scheduledDate)
-                                                : '${DateFormat('dd MMM yyyy, HH:mm').format(scheduledDate)} WIB',
+                                            DateFormat('dd MMM yyyy, HH:mm').format(scheduledDate),
                                             style: TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w600,
@@ -2209,7 +2208,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                           Icon(
                             CupertinoIcons.info_circle_fill,
                             size: 16,
-                            color: StatusHelper.getStatusColor(app.status),
+                            color: isDark ? StatusHelper.getStatusColor(app.status) : AppColors.textPrimary,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -2219,7 +2218,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: -0.2,
-                                color: StatusHelper.getStatusColor(app.status),
+                                color: isDark ? StatusHelper.getStatusColor(app.status) : AppColors.textPrimary,
                               ),
                             ),
                           ),
@@ -2314,9 +2313,13 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                 _buildInfoRow(AppStrings.workSystemLabel, AppStrings.localizedWorkSystem(app.workSystem), CupertinoIcons.briefcase, isDark),
                 const Divider(height: 20),
                 _buildInfoRow(AppStrings.jobSourceLabel, app.jobPortalCustom ?? AppStrings.localizedJobPortal(app.jobPortal), CupertinoIcons.globe, isDark),
-                if (app.location != null && app.location!.isNotEmpty) ...[
+                if (app.location != null && app.location!.trim().isNotEmpty) ...[
                   const Divider(height: 20),
-                  _buildLocationBlock(app.location!, isDark),
+                  Semantics(button:true, hint:'Google Maps',
+                    child: InkWell(
+                      borderRadius:BorderRadius.circular(12),
+                      onTap:()=>UIHelper.openUrl(context,companyMapUrl(app.companyName,app.location!)),
+                      child:_buildLocationBlock(app.location!, isDark))),
                 ],
                 if (app.salaryExpectation != null) ...[
                   const Divider(height: 20),
@@ -2384,7 +2387,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(
+                  ExpandableNotes(
                     app.notes!,
                     style: TextStyle(
                       fontSize: 13.5,
@@ -2468,7 +2471,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                             color: const Color(0xFF10B981).withValues(alpha: isDark ? 0.2 : 0.12),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(CupertinoIcons.doc_fill, size: 18, color: Color(0xFF10B981)),
+                          child: Icon(CupertinoIcons.doc_fill, size: 18, color: isDark ? const Color(0xFF10B981) : const Color(0xFF18181B)),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -2509,7 +2512,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: IconButton(
-                              icon: const Icon(CupertinoIcons.arrow_up_right_square, size: 15, color: Color(0xFF10B981)),
+                              icon: Icon(CupertinoIcons.arrow_up_right_square, size: 15, color: isDark ? const Color(0xFF10B981) : const Color(0xFF18181B)),
                               tooltip: AppStrings.openInDrive,
                               padding: EdgeInsets.zero,
                               onPressed: () => UIHelper.openUrl(context, app.cvFileUrl),
@@ -2562,8 +2565,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
           const SizedBox(height: 24),
 
           // Recruitment Stage Timeline Section
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,
             children: [
               Text(
                 AppStrings.recruitmentStages,
@@ -2676,14 +2678,14 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: _getLogResultColor(log.result),
+                                      color: isDark ? _getLogResultColor(log.result) : AppColors.textPrimary,
                                     ),
                                   ),
                                   const SizedBox(width: 4),
                                   Icon(
                                     CupertinoIcons.chevron_down,
                                     size: 10,
-                                    color: _getLogResultColor(log.result),
+                                    color: isDark ? _getLogResultColor(log.result) : AppColors.textPrimary,
                                   ),
                                 ],
                               ),
@@ -2810,7 +2812,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                       ),
                       if (log.scheduledAt != null) ...[
                         const SizedBox(height: 10),
-                        Row(
+                        Wrap(runSpacing:6,
                           children: [
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -2833,7 +2835,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    '${DateFormat('dd MMM yyyy, HH:mm').format(log.scheduledAt!)}${LanguageManager.isEnglish ? '' : ' WIB'}',
+                                    DateFormat('dd MMM yyyy, HH:mm').format(log.scheduledAt!),
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
@@ -2940,9 +2942,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                                   log.meetingLink!,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12,
-                                    color: AppColors.primary,
+                                    color: isDark ? AppColors.primary : const Color(0xFF18181B),
                                     decoration: TextDecoration.underline,
                                   ),
                                 ),
@@ -2953,8 +2955,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                       ],
                       if (log.notes != null && log.notes!.isNotEmpty) ...[
                         const SizedBox(height: 8),
-                        Text(
-                          log.notes!,
+                        ExpandableNotes(
+                          log.notes!, key:ValueKey(log.id),
                           style: TextStyle(
                             fontSize: 12.5,
                             height: 1.4,
@@ -3060,6 +3062,9 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                     : AppColors.textSecondary,
               ),
             ),
+            const Spacer(),
+            Icon(CupertinoIcons.arrow_up_right_square, size:18,
+              color:isDark ? AppColors.textSecondaryDark : AppColors.textPrimary),
           ],
         ),
         const SizedBox(height: 8),
@@ -3089,3 +3094,8 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
     );
   }
 }
+
+String companyMapUrl(String company, String address) =>
+    Uri.https('www.google.com', '/maps/search/', {
+      'api':'1', 'query':'${company.trim()} ${address.trim()}'.trim()
+    }).toString();

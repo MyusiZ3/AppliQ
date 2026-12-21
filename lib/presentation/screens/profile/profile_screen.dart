@@ -1479,58 +1479,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                         const SizedBox(height: 16),
 
-                        // Log Out Pill Button
-                        GestureDetector(
-                          onTap: () {
-                            _triggerHaptic();
-                            _handleSignOut();
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? (isMono
-                                      ? const Color(0xFF27272A)
-                                      : AppColors.darkSurfaceVariantPastel)
-                                  : const Color(0xFF18181B),
-                              borderRadius: BorderRadius.circular(100),
-                              border: Border.all(
-                                color: isDark
-                                    ? (isMono
-                                        ? const Color(0xFF3F3F46)
-                                        : AppColors.darkBorderPastel)
-                                    : Colors.transparent,
-                                width: 0.8,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black
-                                      .withValues(alpha: isDark ? 0.2 : 0.08),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
+                        Center(
+                          child: TextButton.icon(
+                            onPressed: () {
+                              _triggerHaptic();
+                              _handleSignOut();
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: isDark
+                                  ? const Color(0xFFFF7A78)
+                                  : const Color(0xFFB42318),
+                              minimumSize: const Size(44, 44),
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              textStyle: Theme.of(context).textTheme.bodyLarge
+                                  ?.copyWith(fontWeight: FontWeight.w500),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(
-                                  CupertinoIcons.square_arrow_right,
-                                  color: Color(0xFFEF4444),
-                                  size: 17,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  AppStrings.logoutButton,
-                                  style: const TextStyle(
-                                    color: Color(0xFFEF4444),
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14.5,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ],
-                            ),
+                            icon: const Icon(Icons.logout_rounded, size: 19),
+                            label: Text(AppStrings.logoutButton),
                           ),
                         ),
 

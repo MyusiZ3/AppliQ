@@ -1212,6 +1212,8 @@ class EnLanguage implements BaseLanguage {
         return 'Kalibrr';
       case JobPortal.dealls:
         return 'Dealls';
+      case JobPortal.magangHub:
+        return 'MagangHub';
       case JobPortal.techInAsia:
         return 'Tech in Asia';
       case JobPortal.referral:
@@ -1221,7 +1223,7 @@ class EnLanguage implements BaseLanguage {
       case JobPortal.kitaLulus:
         return 'KitaLulus';
       case JobPortal.jobFair:
-        return 'Job Fair / Campus';
+        return 'Job Fair';
       case JobPortal.website:
         return 'Company Website';
       case JobPortal.instagram:

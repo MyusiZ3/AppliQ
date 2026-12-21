@@ -329,6 +329,7 @@ class SupabaseJobRepository implements JobRepository {
       'company_name': application.companyName,
       'position_title': application.positionTitle,
       'location': application.location,
+      'employment_type': application.employmentType.label,
       'work_system': application.workSystem.label,
       'job_portal': application.jobPortal.label,
       'job_portal_custom': application.jobPortalCustom,
@@ -344,13 +345,8 @@ class SupabaseJobRepository implements JobRepository {
       'reached_stages': initialStages.toList(),
     };
 
-    final response = await NetworkHelper.runWithRetry(
-      () => _supabase
-          .from('job_applications')
-          .insert(insertData)
-          .select()
-          .single(),
-    );
+    final response = await _writeApplication(application, insertData, (data) =>
+      _supabase.from('job_applications').insert(data).select().single());
 
     final result = JobApplication.fromJson(response);
     
@@ -379,6 +375,7 @@ class SupabaseJobRepository implements JobRepository {
       'company_name': application.companyName,
       'position_title': application.positionTitle,
       'location': application.location,
+      'employment_type': application.employmentType.label,
       'work_system': application.workSystem.label,
       'job_portal': application.jobPortal.label,
       'job_portal_custom': application.jobPortalCustom,
@@ -398,15 +395,9 @@ class SupabaseJobRepository implements JobRepository {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) throw Exception('Pengguna belum terautentikasi');
 
-    final response = await NetworkHelper.runWithRetry(
-      () => _supabase
-          .from('job_applications')
-          .update(updateData)
-          .eq('id', application.id)
-          .eq('user_id', userId)
-          .select()
-          .maybeSingle(),
-    );
+    final response = await _writeApplication(application, updateData, (data) =>
+      _supabase.from('job_applications').update(data)
+        .eq('id', application.id).eq('user_id', userId).select().maybeSingle());
 
     final result = response != null ? JobApplication.fromJson(response) : application;
     
@@ -448,6 +439,39 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   final Set<String> _inFlightFavoriteToggles = {};
+
+  // An older installation may have both the old enum and no employment_type.
+  // Retry only rejected writes, once for each compatibility adjustment.
+  Future<T> _writeApplication<T>(JobApplication application,Map<String,dynamic> values,
+      Future<T> Function(Map<String,dynamic>) write) async {
+    final data=Map<String,dynamic>.of(values);
+    var legacyEnums=false;
+    while(true){
+      try {
+        return await NetworkHelper.runWithRetry(()=>write(data));
+      } on PostgrestException catch(e) {
+        if((e.code=='PGRST204' || e.code=='42703') && e.message.contains('employment_type')
+            && data.containsKey('employment_type')) {
+          data.remove('employment_type');
+        } else if(!legacyEnums && _isEnumMismatchError(e)){
+          legacyEnums=true;
+          data['work_system']=application.workSystem.legacyDbLabel;
+          data['job_portal']=application.jobPortal.legacyDbLabel;
+          data['job_portal_custom']=application.jobPortal.encodeFallbackCustom(application.jobPortalCustom);
+        } else {
+          rethrow;
+        }
+      }
+    }
+  }
+
+  bool _isEnumMismatchError(PostgrestException e) {
+    final msg = e.message.toLowerCase();
+    return e.code == '22P02' ||
+        msg.contains('invalid input value for enum') ||
+        msg.contains('job_portal_type') ||
+        msg.contains('work_system_type');
+  }
 
   @override
   Future<void> toggleFavorite(String id) async {

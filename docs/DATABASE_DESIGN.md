@@ -249,6 +249,21 @@ UPDATE public.job_applications
 SET reached_stages = jsonb_build_array('applied', lower(status::text))
 WHERE reached_stages IS NULL OR reached_stages = '[]'::jsonb;
 
+-- Sinkronisasi enum job_portal_type & work_system_type dengan opsi portal & sistem kerja terbaru
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Kalibrr';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Dealls';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'MagangHub';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Job Fair';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Tech in Asia';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Referral / Teman';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Email / HR Outreach';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Website Perusahaan';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Instagram / Sosmed';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Komunitas / Grup';
+ALTER TYPE job_portal_type ADD VALUE IF NOT EXISTS 'Freelance Platform';
+ALTER TYPE work_system_type ADD VALUE IF NOT EXISTS 'Remote Global';
+ALTER TYPE work_system_type ADD VALUE IF NOT EXISTS 'Fleksibel';
+
 -- ====================================================================
 -- 3. INDEXING FOR PERFORMANCE
 -- ====================================================================

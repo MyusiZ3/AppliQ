@@ -1213,6 +1213,8 @@ class KoLanguage implements BaseLanguage {
         return 'Kalibrr';
       case JobPortal.dealls:
         return 'Dealls';
+      case JobPortal.magangHub:
+        return 'MagangHub';
       case JobPortal.techInAsia:
         return 'Tech in Asia';
       case JobPortal.referral:
@@ -1222,7 +1224,7 @@ class KoLanguage implements BaseLanguage {
       case JobPortal.kitaLulus:
         return 'KitaLulus';
       case JobPortal.jobFair:
-        return '채용 박람회 / 캠퍼스';
+        return '채용 박람회';
       case JobPortal.website:
         return '기업 채용 홈페이지';
       case JobPortal.instagram:

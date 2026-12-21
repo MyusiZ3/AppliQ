@@ -49,6 +49,10 @@ class JobApplication {
         updatedAt = updatedAt ?? DateTime.now();
 
   factory JobApplication.fromJson(Map<String, dynamic> json) {
+    final resolvedPortal = JobPortal.resolveFromDb(
+      json['job_portal'] as String?,
+      json['job_portal_custom'] as String?,
+    );
     return JobApplication(
       id: json['id'] as String,
       userId: json['user_id'] as String? ?? '',
@@ -57,8 +61,8 @@ class JobApplication {
       location: json['location'] as String?,
       employmentType: EmploymentType.fromString(json['employment_type'] as String? ?? 'Full Time'),
       workSystem: WorkSystem.fromString(json['work_system'] as String? ?? 'On-site'),
-      jobPortal: JobPortal.fromString(json['job_portal'] as String? ?? 'Linked In'),
-      jobPortalCustom: json['job_portal_custom'] as String?,
+      jobPortal: resolvedPortal.portal,
+      jobPortalCustom: resolvedPortal.custom,
       jobUrl: json['job_url'] as String?,
       status: ApplicationStatus.fromString(json['status'] as String? ?? 'Applied'),
       appliedDate: json['applied_date'] != null

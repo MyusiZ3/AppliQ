@@ -1213,6 +1213,8 @@ class JaLanguage implements BaseLanguage {
         return 'Kalibrr';
       case JobPortal.dealls:
         return 'Dealls';
+      case JobPortal.magangHub:
+        return 'MagangHub';
       case JobPortal.techInAsia:
         return 'Tech in Asia';
       case JobPortal.referral:
@@ -1222,7 +1224,7 @@ class JaLanguage implements BaseLanguage {
       case JobPortal.kitaLulus:
         return 'KitaLulus';
       case JobPortal.jobFair:
-        return '就職フェア・学内説明会';
+        return 'ジョブフェア';
       case JobPortal.website:
         return '企業採用サイト';
       case JobPortal.instagram:

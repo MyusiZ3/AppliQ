@@ -1,3 +1,6 @@
+import 'dart:async';
+import '../../services/job_link_service.dart';
+import '../../utils/language_manager.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -38,7 +41,8 @@ class JobDescriptionParserSheet extends StatefulWidget {
   }
 
   @override
-  State<JobDescriptionParserSheet> createState() => _JobDescriptionParserSheetState();
+  State<JobDescriptionParserSheet> createState() =>
+      _JobDescriptionParserSheetState();
 }
 
 class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
@@ -53,32 +57,59 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
 
   @override
   void dispose() {
+    _delay?.cancel();
     _textController.removeListener(_onTextChanged);
     _textController.dispose();
     super.dispose();
   }
 
+  Timer? _delay;
+  String _last = '';
+  bool _loading = false;
+  bool _failed = false;
+  int _revision = 0;
+
   void _onTextChanged() {
     final text = _textController.text.trim();
-    if (text.isEmpty) {
-      if (_preview != null) {
-        setState(() => _preview = null);
+    if (text == _last) return;
+    _last = text;
+    _delay?.cancel();
+    final revision = ++_revision;
+    final link = RegExp(r'^https?://\S+$', caseSensitive: false).hasMatch(text);
+    setState(() {
+      _loading = link;
+      _failed = false;
+      _preview = null;
+    });
+    if (text.isEmpty) return;
+    _delay = Timer(Duration(milliseconds: link ? 450 : 150), () async {
+      try {
+        final data = link
+            ? await JobLinkService.fetch(Uri.parse(text))
+            : JobDescriptionParser.parse(text,
+                extraCompanies: widget.userCompanies,
+                extraPositions: widget.userPositions,
+                extraLocations: widget.userLocations);
+        if (!mounted || revision != _revision) return;
+        setState(() {
+          _preview = data;
+          _loading = false;
+          _failed = data.detectedFieldCount == 0;
+        });
+      } catch (_) {
+        if (!mounted || revision != _revision) return;
+        setState(() {
+          _failed = true;
+          _loading = false;
+        });
       }
-      return;
-    }
-
-    final parsed = JobDescriptionParser.parse(
-      text,
-      extraCompanies: widget.userCompanies,
-      extraPositions: widget.userPositions,
-      extraLocations: widget.userLocations,
-    );
-    setState(() => _preview = parsed);
+    });
   }
 
   Future<void> _pasteFromClipboard() async {
     HapticFeedback.lightImpact();
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     if (data?.text != null && data!.text!.trim().isNotEmpty) {
       _textController.text = data.text!.trim();
       _textController.selection = TextSelection.fromPosition(
@@ -104,14 +135,7 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
     }
 
     HapticFeedback.mediumImpact();
-    final result = _preview ??
-        JobDescriptionParser.parse(
-          text,
-          extraCompanies: widget.userCompanies,
-          extraPositions: widget.userPositions,
-          extraLocations: widget.userLocations,
-        );
-
+    final result = _preview;
     Navigator.of(context).pop(result);
   }
 
@@ -122,8 +146,10 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
     final primaryColor = isMonochrome
         ? (isDark ? Colors.white : const Color(0xFF18181B))
         : AppColors.pastelLime;
-    final cardBg = AppColors.getSurface(isDark: isDark, isMonochrome: isMonochrome);
-    final cardBorder = AppColors.getBorder(isDark: isDark, isMonochrome: isMonochrome);
+    final cardBg =
+        AppColors.getSurface(isDark: isDark, isMonochrome: isMonochrome);
+    final cardBorder =
+        AppColors.getBorder(isDark: isDark, isMonochrome: isMonochrome);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final detectedCount = _preview?.detectedFieldCount ?? 0;
 
@@ -160,7 +186,9 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFD4D4D8),
+                  color: isDark
+                      ? const Color(0xFF3F3F46)
+                      : const Color(0xFFD4D4D8),
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
@@ -176,14 +204,18 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                     height: 38,
                     decoration: BoxDecoration(
                       color: isDark
-                          ? (isMonochrome ? const Color(0xFF27272A) : AppColors.darkSurfaceVariantPastel)
-                          : (isMonochrome ? const Color(0xFFF4F4F5) : AppColors.lightSurfaceVariantPastel),
+                          ? (isMonochrome
+                              ? const Color(0xFF27272A)
+                              : AppColors.darkSurfaceVariantPastel)
+                          : (isMonochrome
+                              ? const Color(0xFFF4F4F5)
+                              : AppColors.lightSurfaceVariantPastel),
                       borderRadius: BorderRadius.circular(11),
                       border: Border.all(color: cardBorder, width: 0.8),
                     ),
                     child: Icon(
                       CupertinoIcons.doc_text_search,
-                      color: primaryColor,
+                      color: isDark ? primaryColor : const Color(0xFF18181B),
                       size: 19,
                     ),
                   ),
@@ -197,7 +229,9 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimary,
+                            color: isDark
+                                ? AppColors.textPrimaryDark
+                                : AppColors.textPrimary,
                             letterSpacing: -0.3,
                           ),
                         ),
@@ -208,7 +242,9 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondary,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondary,
                           ),
                         ),
                       ],
@@ -218,7 +254,8 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                     onPressed: () => Navigator.of(context).pop(),
                     icon: Icon(
                       CupertinoIcons.xmark_circle_fill,
-                      color: isDark ? AppColors.textHintDark : AppColors.textHint,
+                      color:
+                          isDark ? AppColors.textHintDark : AppColors.textHint,
                       size: 22,
                     ),
                   ),
@@ -239,36 +276,42 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // Toolbar: Paste from Clipboard & Clear
-                    Row(
+                    Wrap(alignment:WrapAlignment.spaceBetween,
                       children: [
                         OutlinedButton.icon(
                           onPressed: _pasteFromClipboard,
                           icon: Icon(
                             CupertinoIcons.doc_on_clipboard,
                             size: 14,
-                            color: isDark ? Colors.white : const Color(0xFF18181B),
+                            color:
+                                isDark ? Colors.white : const Color(0xFF18181B),
                           ),
                           label: Text(
                             AppStrings.smartParserPasteClipboard,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.white : const Color(0xFF18181B),
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF18181B),
                             ),
                           ),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: isDark ? Colors.white : const Color(0xFF18181B),
+                            foregroundColor:
+                                isDark ? Colors.white : const Color(0xFF18181B),
                             side: BorderSide(
-                              color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7),
+                              color: isDark
+                                  ? const Color(0xFF3F3F46)
+                                  : const Color(0xFFE4E4E7),
                             ),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
                             visualDensity: VisualDensity.compact,
                           ),
                         ),
-                        const Spacer(),
                         if (_textController.text.isNotEmpty)
                           TextButton.icon(
                             onPressed: _clearText,
@@ -290,15 +333,20 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                     Container(
                       decoration: BoxDecoration(
                         color: isDark
-                            ? (isMonochrome ? const Color(0xFF27272A).withValues(alpha: 0.6) : const Color(0xFF1A191F))
+                            ? (isMonochrome
+                                ? const Color(0xFF27272A).withValues(alpha: 0.6)
+                                : const Color(0xFF1A191F))
                             : const Color(0xFFF4F4F5),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: isDark ? const Color(0xFF33323B) : const Color(0xFFE4E4E7),
+                          color: isDark
+                              ? const Color(0xFF33323B)
+                              : const Color(0xFFE4E4E7),
                           width: 0.8,
                         ),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
                       child: TextField(
                         controller: _textController,
                         maxLines: 7,
@@ -306,13 +354,17 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                         style: TextStyle(
                           fontSize: 13,
                           height: 1.45,
-                          color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimary,
+                          color: isDark
+                              ? AppColors.textPrimaryDark
+                              : AppColors.textPrimary,
                         ),
                         decoration: InputDecoration(
                           hintText: AppStrings.smartParserPasteHint,
                           hintStyle: TextStyle(
                             fontSize: 12.5,
-                            color: isDark ? AppColors.textHintDark : AppColors.textHint,
+                            color: isDark
+                                ? AppColors.textHintDark
+                                : AppColors.textHint,
                           ),
                           border: InputBorder.none,
                           isDense: true,
@@ -320,6 +372,19 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                       ),
                     ),
 
+                    if (_loading)
+                      const Padding(
+                          padding: EdgeInsets.only(top: 16),
+                          child: LinearProgressIndicator()),
+                    if (_failed)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                              LanguageManager.isIndonesian
+                                  ? 'Data belum terbaca. Gunakan tautan HTTPS publik atau tempel teks lowongan langsung.'
+                                  : 'Could not read this posting. Use a public HTTPS link or paste the job description.',
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error))),
                     // Live Detection Preview
                     if (_preview != null && detectedCount > 0) ...[
                       const SizedBox(height: 18),
@@ -328,7 +393,9 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                           Icon(
                             CupertinoIcons.text_badge_checkmark,
                             size: 16,
-                            color: isDark ? AppColors.pastelLime : const Color(0xFF18181B),
+                            color: isDark
+                                ? AppColors.pastelLime
+                                : const Color(0xFF18181B),
                           ),
                           const SizedBox(width: 7),
                           Text(
@@ -336,16 +403,25 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
-                              color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimary,
+                              color: isDark
+                                  ? AppColors.textPrimaryDark
+                                  : AppColors.textPrimary,
                             ),
                           ),
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
                             decoration: BoxDecoration(
                               color: isDark
-                                  ? (isMonochrome ? const Color(0xFF3F3F46) : AppColors.pastelLime.withValues(alpha: 0.18))
-                                  : (isMonochrome ? const Color(0xFFE4E4E7) : AppColors.pastelLime.withValues(alpha: 0.3)),
+                                  ? (isMonochrome
+                                      ? const Color(0xFF3F3F46)
+                                      : AppColors.pastelLime
+                                          .withValues(alpha: 0.18))
+                                  : (isMonochrome
+                                      ? const Color(0xFFE4E4E7)
+                                      : AppColors.pastelLime
+                                          .withValues(alpha: 0.3)),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -353,7 +429,9 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: isDark ? AppColors.pastelLime : const Color(0xFF18181B),
+                                color: isDark
+                                    ? AppColors.pastelLime
+                                    : const Color(0xFF18181B),
                               ),
                             ),
                           ),
@@ -391,7 +469,8 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                           if (_preview!.workSystem != null)
                             _buildPreviewChip(
                               icon: CupertinoIcons.desktopcomputer,
-                              label: AppStrings.localizedWorkSystem(_preview!.workSystem!),
+                              label: AppStrings.localizedWorkSystem(
+                                  _preview!.workSystem!),
                               isDark: isDark,
                               isMonochrome: isMonochrome,
                               primaryColor: primaryColor,
@@ -399,7 +478,8 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                           if (_preview!.employmentType != null)
                             _buildPreviewChip(
                               icon: CupertinoIcons.tag,
-                              label: AppStrings.localizedEmploymentType(_preview!.employmentType!),
+                              label: AppStrings.localizedEmploymentType(
+                                  _preview!.employmentType!),
                               isDark: isDark,
                               isMonochrome: isMonochrome,
                               primaryColor: primaryColor,
@@ -407,7 +487,8 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                           if (_preview!.salaryExpectation != null)
                             _buildPreviewChip(
                               icon: CupertinoIcons.money_dollar_circle,
-                              label: 'Rp ${_preview!.salaryExpectation!.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')}',
+                              label:
+                                  'Rp ${_preview!.salaryExpectation!.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')}',
                               isDark: isDark,
                               isMonochrome: isMonochrome,
                               primaryColor: primaryColor,
@@ -420,6 +501,13 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                               isMonochrome: isMonochrome,
                               primaryColor: primaryColor,
                             ),
+                          if (_preview!.notes != null)
+                            _buildPreviewChip(
+                                icon: CupertinoIcons.doc_text,
+                                label: AppStrings.notesTitle,
+                                isDark: isDark,
+                                isMonochrome: isMonochrome,
+                                primaryColor: primaryColor),
                           if (_preview!.jobUrl != null)
                             _buildPreviewChip(
                               icon: CupertinoIcons.link,
@@ -440,7 +528,7 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
               child: ElevatedButton(
-                onPressed: _applyToForm,
+                onPressed: detectedCount == 0 || _loading ? null : _applyToForm,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: primaryColor,
                   foregroundColor: isMonochrome
@@ -485,7 +573,8 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
     final iconColor = isMonochrome
         ? (isDark ? Colors.white70 : const Color(0xFF52525B))
         : (isDark ? AppColors.pastelLime : const Color(0xFF18181B));
-    final textColor = isDark ? AppColors.textPrimaryDark : AppColors.textPrimary;
+    final textColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimary;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

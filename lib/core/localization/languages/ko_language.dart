@@ -1087,9 +1087,9 @@ class KoLanguage implements BaseLanguage {
   @override
   String get smartParserTitle => '스마트 파서';
   @override
-  String get smartParserSubtitle => '채용공고 텍스트를 붙여넣어 자동 입력';
+  String get smartParserSubtitle => '채용공고 내용 또는 링크를 붙여넣기';
   @override
-  String get smartParserPasteHint => '채용공고 텍스트를 여기에 붙여넣기...';
+  String get smartParserPasteHint => '채용공고 내용 또는 링크를 붙여넣기…';
   @override
   String get smartParserButton => '자동 추출';
   @override

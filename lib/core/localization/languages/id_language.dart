@@ -1086,9 +1086,9 @@ class IdLanguage implements BaseLanguage {
   @override
   String get smartParserTitle => 'Smart Parser';
   @override
-  String get smartParserSubtitle => 'Tempel teks deskripsi lowongan untuk auto-fill form.';
+  String get smartParserSubtitle => 'Tempel teks atau tautan lowongan';
   @override
-  String get smartParserPasteHint => 'Tempel deskripsi lowongan di sini...';
+  String get smartParserPasteHint => 'Tempel teks atau tautan lowongan…';
   @override
   String get smartParserButton => 'Ekstrak & Isi';
   @override
@@ -1104,7 +1104,7 @@ class IdLanguage implements BaseLanguage {
   @override
   String get smartParserApplyToForm => 'Terapkan ke Form';
   @override
-  String get smartParserAutoFillBanner => 'Auto-Fill dari Teks Loker';
+  String get smartParserAutoFillBanner => 'Auto-Fill Lowongan';
 
   // Career & Currently Working Hub
   @override

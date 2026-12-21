@@ -1086,9 +1086,9 @@ class EnLanguage implements BaseLanguage {
   @override
   String get smartParserTitle => 'Smart Parser';
   @override
-  String get smartParserSubtitle => 'Paste job description to auto-fill form.';
+  String get smartParserSubtitle => 'Paste job text or a job link';
   @override
-  String get smartParserPasteHint => 'Paste job vacancy description here...';
+  String get smartParserPasteHint => 'Paste job text or a job link…';
   @override
   String get smartParserButton => 'Extract & Fill';
   @override
@@ -1104,7 +1104,7 @@ class EnLanguage implements BaseLanguage {
   @override
   String get smartParserApplyToForm => 'Apply to Form';
   @override
-  String get smartParserAutoFillBanner => 'Auto-Fill from Job Text';
+  String get smartParserAutoFillBanner => 'Auto-Fill Job Details';
 
   // Career & Currently Working Hub
   @override

@@ -43,28 +43,103 @@ class ParsedJobDescription {
 class JobDescriptionParser {
   /// Known cities & regions for location extraction
   static const List<String> _knownLocations = [
-    'Jakarta Selatan', 'Jakarta Pusat', 'Jakarta Barat', 'Jakarta Timur', 'Jakarta Utara',
-    'DKI Jakarta', 'Jakarta', 'Tangerang Selatan', 'Tangerang', 'Bekasi', 'Depok', 'Bogor',
-    'Bandung', 'Surabaya', 'Yogyakarta', 'Jogja', 'Semarang', 'Malang', 'Solo', 'Surakarta',
-    'Denpasar', 'Bali', 'Medan', 'Palembang', 'Makassar', 'Batam', 'Pekanbaru', 'Balikpapan',
-    'Samarinda', 'Banjarmasin', 'Pontianak', 'Manado', 'Lampung', 'Cikarang', 'Karawang',
-    'Singapore', 'Kuala Lumpur', 'Tokyo', 'Sydney', 'London', 'Remote',
+    'Jakarta Selatan',
+    'Jakarta Pusat',
+    'Jakarta Barat',
+    'Jakarta Timur',
+    'Jakarta Utara',
+    'DKI Jakarta',
+    'Jakarta',
+    'Tangerang Selatan',
+    'Tangerang',
+    'Bekasi',
+    'Depok',
+    'Bogor',
+    'Bandung',
+    'Surabaya',
+    'Yogyakarta',
+    'Jogja',
+    'Semarang',
+    'Malang',
+    'Solo',
+    'Surakarta',
+    'Denpasar',
+    'Bali',
+    'Medan',
+    'Palembang',
+    'Makassar',
+    'Batam',
+    'Pekanbaru',
+    'Balikpapan',
+    'Samarinda',
+    'Banjarmasin',
+    'Pontianak',
+    'Manado',
+    'Lampung',
+    'Cikarang',
+    'Karawang',
+    'Singapore',
+    'Kuala Lumpur',
+    'Tokyo',
+    'Sydney',
+    'London',
   ];
 
   /// Common job position titles
   static const List<String> _commonPositions = [
-    'Software Engineer', 'Frontend Developer', 'Backend Developer', 'Full Stack Developer',
-    'Mobile Developer', 'Flutter Developer', 'React Native Developer', 'Android Developer', 'iOS Developer',
-    'Web Developer', 'DevOps Engineer', 'Cloud Engineer', 'Site Reliability Engineer (SRE)',
-    'QA Engineer', 'Quality Assurance', 'Software Tester', 'Automation Engineer',
-    'UI/UX Designer', 'Product Designer', 'UX Researcher', 'Visual Designer', 'Graphic Designer',
-    'Product Manager', 'Project Manager', 'Scrum Master', 'Product Owner',
-    'Data Scientist', 'Data Analyst', 'Data Engineer', 'Machine Learning Engineer', 'AI Engineer',
-    'Cyber Security', 'Security Engineer', 'System Administrator', 'Network Engineer',
-    'Digital Marketing', 'SEO Specialist', 'Content Creator', 'Social Media Specialist', 'Copywriter',
-    'Human Resources', 'HR Specialist', 'Talent Acquisition', 'Recruiter', 'HR Generalist',
-    'Account Executive', 'Business Development', 'Sales Executive', 'Sales Specialist',
-    'Customer Support', 'Customer Service', 'Operations Specialist', 'Finance & Accounting',
+    'Software Engineer',
+    'Frontend Developer',
+    'Backend Developer',
+    'Full Stack Developer',
+    'Mobile Developer',
+    'Flutter Developer',
+    'React Native Developer',
+    'Android Developer',
+    'iOS Developer',
+    'Web Developer',
+    'DevOps Engineer',
+    'Cloud Engineer',
+    'Site Reliability Engineer (SRE)',
+    'QA Engineer',
+    'Quality Assurance',
+    'Software Tester',
+    'Automation Engineer',
+    'UI/UX Designer',
+    'Product Designer',
+    'UX Researcher',
+    'Visual Designer',
+    'Graphic Designer',
+    'Product Manager',
+    'Project Manager',
+    'Scrum Master',
+    'Product Owner',
+    'Data Scientist',
+    'Data Analyst',
+    'Data Engineer',
+    'Machine Learning Engineer',
+    'AI Engineer',
+    'Cyber Security',
+    'Security Engineer',
+    'System Administrator',
+    'Network Engineer',
+    'Digital Marketing',
+    'SEO Specialist',
+    'Content Creator',
+    'Social Media Specialist',
+    'Copywriter',
+    'Human Resources',
+    'HR Specialist',
+    'Talent Acquisition',
+    'Recruiter',
+    'HR Generalist',
+    'Account Executive',
+    'Business Development',
+    'Sales Executive',
+    'Sales Specialist',
+    'Customer Support',
+    'Customer Service',
+    'Operations Specialist',
+    'Finance & Accounting',
   ];
 
   /// Parses raw job post text into a structured [ParsedJobDescription].
@@ -78,38 +153,72 @@ class JobDescriptionParser {
       return const ParsedJobDescription();
     }
 
-    final text = rawText.trim();
-    final lines = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).toList();
-
-    // 1. Extract URL & Job Portal
+    final text = rawText.trim().replaceAll('\u00a0', ' ').replaceAll('：', ':');
+    final lines = text
+        .split(RegExp(r'[\r\n|•]+'))
+        .map((line) => line
+            .trim()
+            .replaceFirst(
+                RegExp(r'^(?:[-*#]+\s*|[📍🏢💼💰]\s*)', unicode: true), '')
+            .replaceAll('**', '')
+            .replaceAll(RegExp(r'[ \t]+'), ' '))
+        .where((l) => l.isNotEmpty)
+        .toList();
+    final header = lines
+        .takeWhile((l) => !_section.hasMatch(l))
+        .take(30)
+        .where((l) => !l.startsWith('http'))
+        .toList();
+    final info = header.join('\n');
     final jobUrl = _extractUrl(text);
     final jobPortal = _detectJobPortal(text, jobUrl);
-
-    // 2. Extract Work System
-    final workSystem = _detectWorkSystem(text);
-
-    // 3. Extract Employment Type
-    final employmentType = _detectEmploymentType(text);
-
-    // 4. Extract Salary
+    final workSystem = _detectWorkSystem(_label(
+            header, r'work (?:system|mode|style|arrangement)|sistem kerja') ??
+        info);
+    final employmentType = _detectEmploymentType(_label(header,
+            r'tipe(?: pekerjaan)?|jenis pekerjaan|employment type|job type') ??
+        info);
     final salary = _extractSalary(text);
-
-    // 5. Extract Company Name
-    final companyName = _extractCompany(text, lines, extraCompanies);
-
-    // 6. Extract Position Title
-    final positionTitle = _extractPosition(text, lines, extraPositions);
-
-    // 7. Extract Location
-    final location = _extractLocation(text, lines, extraLocations);
-
-    // 8. Extract Requirements / Notes
-    final notes = _extractNotes(lines);
+    final pair = _matchLine(
+        header.take(5).where((line) => !RegExp(
+                r'^(?:based|berlokasi|penempatan|lokasi|apply|kirim|silakan|join)\b',
+                caseSensitive: false)
+            .hasMatch(line)),
+        r'^([^:]{3,70}?)\s+(?:at|di|@)\s+([^:]{2,70}?)$');
+    final hiring = _matchLine(header,
+        r'^(?:(.{2,70}?)\s+(?:is |sedang )?)?(?:hiring|looking for|mencari|membuka lowongan(?: untuk)?|dibutuhkan)(?!\s+segera\s*[:!]?$)(?:\s+(?:a|an|posisi))?[:! ]+(.{3,80}?)(?:\s+(?:in|at|di|to|with)\s+.*|[!.])?$');
+    final explicitCompany = _label(header,
+            r'company(?: name)?|nama perusahaan|perusahaan|employer|at|organisasi') ??
+        _company(header, extraCompanies) ??
+        pair?[2] ??
+        (RegExp(r'^(we|kami|we are|we.re|currently)$', caseSensitive: false)
+                .hasMatch(hiring?[1] ?? '')
+            ? null
+            : hiring?[1]);
+    final positionTitle = _label(header,
+            r'position(?: title)?|posisi|role|job title|title|jabatan|lowongan(?: kerja)?|hiring for|we are hiring') ??
+        hiring?[2] ??
+        pair?[1] ??
+        _position(header, extraPositions);
+    final companyName =
+        explicitCompany ?? _adjacentCompany(header, positionTitle);
+    final rawLocation = _label(header,
+            r'location|job location|lokasi(?: kerja)?|penempatan|placement|based in|kantor|domisili') ??
+        _matchLine(header, r'^(?:based in|berlokasi di)\s+(.+)$')?[1] ??
+        _known(header, [...?extraLocations, ..._knownLocations]);
+    final location = rawLocation
+        ?.replaceFirst(
+            RegExp(r'\s*[(\[]?(?:wfo|wfh|hybrid|remote|on[- ]?site)[)\]]?$',
+                caseSensitive: false),
+            '')
+        .trim();
+    final notes = _extractNotes(
+        text.split(RegExp(r'\r?\n')).map((s) => s.trim()).toList());
 
     return ParsedJobDescription(
       companyName: companyName,
       positionTitle: positionTitle,
-      location: location,
+      location: location?.isEmpty == true ? null : location,
       workSystem: workSystem,
       employmentType: employmentType,
       jobPortal: jobPortal,
@@ -122,11 +231,13 @@ class JobDescriptionParser {
   static String? _extractUrl(String text) {
     final urlRegex = RegExp(r'https?://[^\s)\]>"<>]+', caseSensitive: false);
     final match = urlRegex.firstMatch(text);
-    return match?.group(0);
+    return match?.group(0)?.replaceFirst(RegExp(r'[.,;!]+$'), '');
   }
 
   static JobPortal? _detectJobPortal(String text, String? url) {
-    final lower = '${text.toLowerCase()} ${url?.toLowerCase() ?? ''}';
+    final lower =
+        (url == null ? text : Uri.tryParse(url)?.host ?? '').toLowerCase();
+    if (lower.contains('maganghub')) return JobPortal.magangHub;
 
     if (lower.contains('linkedin.com') || lower.contains('linkedin')) {
       return JobPortal.linkedIn;
@@ -152,98 +263,89 @@ class JobDescriptionParser {
     if (lower.contains('instagram.com') || lower.contains('instagram')) {
       return JobPortal.instagram;
     }
-    if (lower.contains('job fair') || lower.contains('jobfair') || lower.contains('campus hiring')) {
+    if (lower.contains('job fair') ||
+        lower.contains('jobfair') ||
+        lower.contains('campus hiring')) {
       return JobPortal.jobFair;
     }
-    if (lower.contains('kirim cv ke') || lower.contains('send your cv to') || lower.contains('email:')) {
+    if (url != null) return JobPortal.website;
+    if (lower.contains('kirim cv ke') ||
+        lower.contains('send your cv to') ||
+        lower.contains('email:')) {
       return JobPortal.directEmail;
     }
     return null;
   }
 
   static WorkSystem? _detectWorkSystem(String text) {
-    final lower = text.toLowerCase();
-
-    if (lower.contains('remote global') || lower.contains('remote worldwide') || lower.contains('overseas remote')) {
+    final value = text.toLowerCase();
+    if (RegExp(r'\b(remote global|remote worldwide|overseas remote)\b')
+        .hasMatch(value)) {
       return WorkSystem.remoteOverseas;
     }
-    if (lower.contains('wfh') || lower.contains('work from home') || lower.contains('100% remote') || lower.contains('remote')) {
-      return WorkSystem.wfh;
-    }
-    if (lower.contains('hybrid') || lower.contains('flexible office')) {
+    if (RegExp(r'\b(hybrid|flexible office)\b').hasMatch(value)) {
       return WorkSystem.hybrid;
     }
-    if (lower.contains('fleksibel') || lower.contains('flexible')) {
-      return WorkSystem.flexible;
-    }
-    if (lower.contains('wfo') || lower.contains('work from office') || lower.contains('on-site') || lower.contains('onsite')) {
+    if (RegExp(r'\b(wfo|work from office|on[- ]?site)\b').hasMatch(value)) {
       return WorkSystem.onSite;
+    }
+    if (RegExp(r'\b(wfh|work from home|remote)\b').hasMatch(value)) {
+      return WorkSystem.wfh;
+    }
+    if (RegExp(r'\b(fleksibel|flexible)\b').hasMatch(value)) {
+      return WorkSystem.flexible;
     }
     return null;
   }
 
   static EmploymentType? _detectEmploymentType(String text) {
-    final lower = text.toLowerCase();
-
-    if (lower.contains('internship') || lower.contains('intern') || lower.contains('magang') || lower.contains('praktik kerja')) {
+    final lower = text.toLowerCase().replaceAll('_', ' ');
+    if (RegExp(r'\b(internship|intern|magang|praktik kerja)\b')
+        .hasMatch(lower)) {
       return EmploymentType.internship;
     }
-    if (lower.contains('contract') || lower.contains('kontrak') || lower.contains('pkwt') || lower.contains('temporary')) {
+    if (RegExp(r'\b(contract|contractor|kontrak|pkwt|temporary)\b')
+        .hasMatch(lower)) {
       return EmploymentType.contract;
     }
-    if (lower.contains('freelance') || lower.contains('freelancer') || lower.contains('project-based') || lower.contains('lepas')) {
+    if (RegExp(r'\b(freelance|freelancer|project-based|lepas)\b')
+        .hasMatch(lower)) {
       return EmploymentType.freelance;
     }
-    if (lower.contains('part-time') || lower.contains('part time') || lower.contains('paruh waktu')) {
+    if (RegExp(r'\b(part[- ]time|paruh waktu)\b').hasMatch(lower)) {
       return EmploymentType.partTime;
     }
-    if (lower.contains('full-time') || lower.contains('full time') || lower.contains('tetap') || lower.contains('pkwtt') || lower.contains('permanent')) {
+    if (RegExp(r'\b(full[- ]time|tetap|pkwtt|permanent)\b').hasMatch(lower)) {
       return EmploymentType.fullTime;
     }
     return null;
   }
 
   static double? _extractSalary(String text) {
-    // 1. Match range like "Rp 8.000.000,00 - 15.000.000,00" or "IDR 10 - 15 jt" or "20k - 30k" or "Rp 20.000,- s/d Rp 30.000,-"
-    final rangeRegex = RegExp(
-      r'(?:rp|idr|gaji|salary)?\.?\s*([0-9\.,]+(?:,-|,\s*-)?)\s*(jt|juta|million|mio|k|rb|ribu|thousand)?\s*(?:-|–|sampai|to|s/d)\s*(?:rp|idr)?\.?\s*([0-9\.,]+(?:,-|,\s*-)?)\s*(jt|juta|million|mio|k|rb|ribu|thousand)?',
-      caseSensitive: false,
-    );
-    for (final match in rangeRegex.allMatches(text)) {
-      final fullMatch = match.group(0) ?? '';
-      final hasIndicator = RegExp(r'rp|idr|gaji|salary|jt|juta|mio|k|rb|ribu', caseSensitive: false).hasMatch(fullMatch);
-      if (hasIndicator) {
-        final rawNum = match.group(1);
-        final suffix = match.group(4) ?? match.group(2) ?? fullMatch;
-        final res = _parseNumberToRupiah(rawNum, suffix);
-        if (res != null && res > 0) return res;
+    final amount = RegExp(
+        r'(\d+(?:[.,]\d+)*)\s*(juta|jt|million|mio|ribu|rb|k\b)?(?:\s*(?:[-–—]|sampai|to|s/d)\s*(?:rp|idr)?[. ]*\d+(?:[.,]\d+)*\s*(juta|jt|million|mio|ribu|rb|k\b)?)?',
+        caseSensitive: false);
+    for (var line in text.split('\n')) {
+      if (RegExp(r'[$€\u00a3]|(?:usd|eur|sgd|gbp)\b', caseSensitive: false)
+          .hasMatch(line)) {
+        continue;
       }
+      final marker = RegExp(
+              r'\b(?:rp|idr|salary|gaji|upah|kompensasi)(?=[. :\d])',
+              caseSensitive: false)
+          .firstMatch(line);
+      if (marker == null &&
+          !RegExp(r'\d\s*(jt|juta|mio)\b', caseSensitive: false)
+              .hasMatch(line)) {
+        continue;
+      }
+      final match = amount.firstMatch(line.substring(marker?.end ?? 0));
+      if (match == null) continue;
+      final suffix = match[2] ?? match[3];
+      if (suffix == null && match[1]!.length < 5) continue;
+      final value = _parseNumberToRupiah(match[1], suffix);
+      if (value != null && value.isFinite && value >= 10000) return value;
     }
-
-    // 2. Match single salary like "Rp 20.000,00" or "Rp 12.000.000,-" or "15 jt" or "20k"
-    final singleRegex = RegExp(
-      r'(?:rp|idr|gaji|salary)\.?\s*([0-9\.,]+(?:,-|,\s*-)?)\s*(jt|juta|million|mio|k|rb|ribu|thousand)?',
-      caseSensitive: false,
-    );
-    final singleMatch = singleRegex.firstMatch(text);
-    if (singleMatch != null) {
-      final rawNum = singleMatch.group(1);
-      final suffix = singleMatch.group(2);
-      return _parseNumberToRupiah(rawNum, suffix);
-    }
-
-    // 3. Fallback: match standalone "20k" or "15jt" or "15 juta" or "20 rb"
-    final standaloneRegex = RegExp(
-      r'\b([0-9\.,]+)\s*(jt|juta|million|mio|k|rb|ribu|thousand)\b',
-      caseSensitive: false,
-    );
-    final standaloneMatch = standaloneRegex.firstMatch(text);
-    if (standaloneMatch != null) {
-      final rawNum = standaloneMatch.group(1);
-      final suffix = standaloneMatch.group(2);
-      return _parseNumberToRupiah(rawNum, suffix);
-    }
-
     return null;
   }
 
@@ -288,7 +390,9 @@ class JobDescriptionParser {
     } else if (hasComma) {
       final parts = s.split(',');
       // If single comma followed by 1 or 2 digits (e.g. "20,00" or "8,5"):
-      if (parts.length == 2 && parts[1].length <= 2 && RegExp(r'^\d+$').hasMatch(parts[1])) {
+      if (parts.length == 2 &&
+          parts[1].length <= 2 &&
+          RegExp(r'^\d+$').hasMatch(parts[1])) {
         baseValue = double.tryParse('${parts[0]}.${parts[1]}');
       } else {
         // Thousands separator like "20,000"
@@ -298,7 +402,9 @@ class JobDescriptionParser {
     } else if (hasDot) {
       final parts = s.split('.');
       // If single dot followed by 1 or 2 digits (e.g. "8.5" or "20.00"):
-      if (parts.length == 2 && parts[1].length <= 2 && RegExp(r'^\d+$').hasMatch(parts[1])) {
+      if (parts.length == 2 &&
+          parts[1].length <= 2 &&
+          RegExp(r'^\d+$').hasMatch(parts[1])) {
         baseValue = double.tryParse('${parts[0]}.${parts[1]}');
       } else {
         // Thousands separator like "20.000" or "20.000.000"
@@ -315,11 +421,17 @@ class JobDescriptionParser {
     double val = baseValue;
     final sLower = suffix?.toLowerCase() ?? '';
 
-    if (sLower.contains('k') || sLower.contains('rb') || sLower.contains('ribu') || sLower.contains('thousand')) {
+    if (sLower.contains('k') ||
+        sLower.contains('rb') ||
+        sLower.contains('ribu') ||
+        sLower.contains('thousand')) {
       if (val < 100000) {
         val = val * 1000;
       }
-    } else if (sLower.contains('jt') || sLower.contains('juta') || sLower.contains('million') || sLower.contains('mio')) {
+    } else if (sLower.contains('jt') ||
+        sLower.contains('juta') ||
+        sLower.contains('million') ||
+        sLower.contains('mio')) {
       if (val < 1000) {
         val = val * 1000000;
       }
@@ -331,188 +443,123 @@ class JobDescriptionParser {
     return val;
   }
 
-  static String? _extractCompany(
-    String text,
-    List<String> lines,
-    Iterable<String>? extraCompanies,
-  ) {
-    // 1. Direct label pattern: "Company: PT ABC" or "Perusahaan : ABC"
-    final labelRegex = RegExp(
-      r'^(?:company|perusahaan|employer|kantor|at)\s*[:\-]\s*(.+)$',
-      caseSensitive: false,
-    );
+  static final _section = RegExp(
+      r'^(?:[*#•-]+\s*)?(requirements?|qualifications?|responsibilities|about the (job|role)|kualifikasi|persyaratan|tanggung jawab|kriteria|syarat|job desc(?:ription)?|deskripsi pekerjaan|tugas|benefits?)\b',
+      caseSensitive: false);
+
+  static RegExpMatch? _matchLine(Iterable<String> lines, String pattern) {
+    final regex = RegExp(pattern, caseSensitive: false);
     for (final line in lines) {
-      final match = labelRegex.firstMatch(line);
-      if (match != null && match.group(1) != null) {
-        final val = match.group(1)!.trim();
-        if (val.isNotEmpty && val.length < 60) return _cleanEntity(val);
-      }
+      final match = regex.firstMatch(line);
+      if (match != null) return match;
     }
-
-    // 2. Check each line for "PT [Name]" or "CV [Name]"
-    for (final line in lines) {
-      final trimmed = line.trim();
-      // If line is dedicated to the company name e.g. "PT Kopi Nusantara"
-      if (RegExp(r'^(?:PT|CV)\.?\s+[A-Za-z0-9&.\s]{2,50}$', caseSensitive: false).hasMatch(trimmed)) {
-        return _cleanEntity(trimmed);
-      }
-
-      // If line starts with PT followed by actions e.g. "PT Teknologi Maju Bangsa sedang membuka..."
-      final ptLineMatch = RegExp(
-        r'^(?:PT|CV)\.?\s+[A-Za-z0-9&.\s]{2,40}?(?=\s+(?:is|lagi|sedang|membuka|looking|hiring|open|we|berlokasi|\:|\-|\.|\,|$))',
-        caseSensitive: false,
-      ).firstMatch(trimmed);
-      if (ptLineMatch != null) {
-        return _cleanEntity(ptLineMatch.group(0)!);
-      }
-    }
-
-    // 3. Check anywhere in text for "PT / CV [Name]"
-    final ptRegex = RegExp(
-      r'\b((?:PT|CV)\.?\s+[A-Za-z0-9&.\s]{3,40}?)(?=\s+(?:is|lagi|sedang|membuka|looking|hiring|open|we|berlokasi|\n|\.|\,|$))',
-      caseSensitive: false,
-    );
-    final ptMatch = ptRegex.firstMatch(text);
-    if (ptMatch != null) {
-      final pt = ptMatch.group(1)!.trim();
-      if (pt.length > 3 && pt.length < 50) return _cleanEntity(pt);
-    }
-
-    // 4. Match against known extra companies
-    if (extraCompanies != null) {
-      for (final comp in extraCompanies) {
-        if (comp.trim().length >= 3 && text.toLowerCase().contains(comp.toLowerCase().trim())) {
-          return comp.trim();
-        }
-      }
-    }
-
     return null;
   }
 
-  static String? _extractPosition(
-    String text,
-    List<String> lines,
-    Iterable<String>? extraPositions,
-  ) {
-    // 1. Direct label pattern: "Position: Flutter Developer" or "Posisi : Software Engineer"
-    final labelRegex = RegExp(
-      r'^(?:position|posisi|role|job title|jabatan|lowongan|hiring for|we are hiring)\s*[:\-]\s*(.+)$',
-      caseSensitive: false,
-    );
-    for (final line in lines) {
-      final match = labelRegex.firstMatch(line);
-      if (match != null && match.group(1) != null) {
-        final val = match.group(1)!.trim();
-        if (val.isNotEmpty && val.length < 60) return _cleanEntity(val);
+  static String? _label(List<String> lines, String labels) {
+    final regex =
+        RegExp('^(?:$labels)' r'\s*[:=\-]\s*(.*)$', caseSensitive: false);
+    for (var i = 0; i < lines.length; i++) {
+      final match = regex.firstMatch(lines[i]);
+      if (match == null) continue;
+      var value = match[1]!.trim();
+      if (value.isEmpty &&
+          i + 1 < lines.length &&
+          !lines[i + 1].contains(':')) {
+        value = lines[i + 1];
       }
+      if (value.isNotEmpty && value.length <= 160) return value;
     }
-
-    // 2. Pattern: "is hiring [Position]" or "we are looking for [Position]"
-    final hiringRegex = RegExp(
-      r'(?:hiring|looking for|mencari)\s+(?:a|an)?\s*([A-Za-z0-9\s/&+\-\(\)]+?)(?=\s+(?:in|at|to|for|with|\n|\.|\,|$))',
-      caseSensitive: false,
-    );
-    final hiringMatch = hiringRegex.firstMatch(text);
-    if (hiringMatch != null) {
-      final pos = hiringMatch.group(1)!.trim();
-      if (pos.length >= 3 && pos.length < 50) {
-        return _cleanEntity(pos);
-      }
-    }
-
-    // 3. Match against known common positions dictionary
-    final allKnown = [
-      ...?extraPositions,
-      ..._commonPositions,
-    ];
-    for (final pos in allKnown) {
-      if (pos.trim().length >= 4) {
-        final pattern = RegExp('\\b${RegExp.escape(pos.trim())}\\b', caseSensitive: false);
-        if (pattern.hasMatch(text)) {
-          return pos.trim();
-        }
-      }
-    }
-
     return null;
   }
 
-  static String? _extractLocation(
-    String text,
-    List<String> lines,
-    Iterable<String>? extraLocations,
-  ) {
-    // 1. Direct label pattern: "Location: Jakarta" or "Penempatan : Surabaya"
-    final labelRegex = RegExp(
-      r'^(?:location|lokasi|penempatan|placement|based in|kantor)\s*[:\-]\s*(.+)$',
-      caseSensitive: false,
-    );
+  // Copied job boards often place the employer directly above/below the role.
+  static String? _adjacentCompany(List<String> header, String? title) {
+    if (title == null || header.length < 3) return null;
+    final index = header.indexOf(title);
+    if (index != 0 && index != 1) return null;
+    final candidate = header[1 - index];
+    if (candidate.length > 65 ||
+        candidate.length < 2 ||
+        RegExp(r'[:!@#]|https?://|\b(lowongan|urgent|hiring|dibutuhkan|apply|jobs?|recruitment|loker|looking|location|posted|days?|ago|gaji|salary|terbaru|segera|open|vacancy|rekrutmen|募集)\b',
+                caseSensitive: false)
+            .hasMatch(candidate) ||
+        _known([candidate], _knownLocations) != null ||
+        _detectEmploymentType(candidate) != null ||
+        _detectWorkSystem(candidate) != null) {
+      return null;
+    }
+    final context = header.skip(2).take(4).toList();
+    if (_known(context, _knownLocations) == null &&
+        !_labelContext.hasMatch(context.join(' '))) {
+      return null;
+    }
+    return candidate;
+  }
+
+  static final _labelContext = RegExp(
+      r'\b(location|lokasi|hybrid|on-site|remote|full[- ]time|part[- ]time|applicants?|pelamar)\b',
+      caseSensitive: false);
+
+  static String? _company(List<String> lines, Iterable<String>? companies) {
     for (final line in lines) {
-      final match = labelRegex.firstMatch(line);
-      if (match != null && match.group(1) != null) {
-        final val = match.group(1)!.trim();
-        if (val.isNotEmpty && val.length < 50) return _cleanEntity(val);
+      final name = RegExp(
+              r'^(?:PT|CV|UD|Yayasan)\.?\s+(.{2,80}?)(?=\s+(?:is|lagi|sedang|membuka|looking|hiring|open|berlokasi|mencari)\b|[,!:]| - |$)',
+              caseSensitive: false)
+          .firstMatch(line);
+      if (name != null &&
+          !RegExp(r'^CV\s+(ke|to|anda|via)\b', caseSensitive: false)
+              .hasMatch(line)) {
+        return name[0];
       }
     }
+    return _known(lines, companies ?? []);
+  }
 
-    // 2. Match against known locations list
-    final allLocations = [
-      ...?extraLocations,
-      ..._knownLocations,
-    ];
-    for (final loc in allLocations) {
-      if (loc.trim().length >= 3) {
-        final pattern = RegExp('\\b${RegExp.escape(loc.trim())}\\b', caseSensitive: false);
-        if (pattern.hasMatch(text)) {
-          return loc.trim();
+  static String? _known(List<String> lines, Iterable<String> values) {
+    final sorted = values.where((v) => v.trim().length >= 3).toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final line in lines) {
+      for (final value in sorted) {
+        if (line.toLowerCase().contains(value.toLowerCase()) &&
+            RegExp(r'\b' + RegExp.escape(value) + r'\b', caseSensitive: false)
+                .hasMatch(line)) {
+          return value;
         }
       }
     }
-
     return null;
+  }
+
+  static String? _position(List<String> lines, Iterable<String>? positions) {
+    final candidates = lines
+        .where((line) =>
+            line.length < 90 &&
+            !line.contains(':') &&
+            !RegExp(r'^(pt|cv)\b', caseSensitive: false).hasMatch(line))
+        .toList();
+    for (final line in candidates) {
+      if (RegExp(
+              r'\b(engineer|programmer|architect|developer|designer|analyst|technician|writer|manager|accountant|admin|staff|officer|supervisor|specialist|operator|intern|kasir|barista|perawat|apoteker|guru|akuntan|sales)\b',
+              caseSensitive: false)
+          .hasMatch(line)) {
+        return line;
+      }
+    }
+    return _known(candidates, [...?positions, ..._commonPositions]);
   }
 
   static String? _extractNotes(List<String> lines) {
-    final noteLines = <String>[];
-    bool capturing = false;
-    int count = 0;
-
-    for (final line in lines) {
-      final lower = line.toLowerCase();
-      if (lower.startsWith('requirement') ||
-          lower.startsWith('kualifikasi') ||
-          lower.startsWith('responsibilit') ||
-          lower.startsWith('tanggung jawab') ||
-          lower.startsWith('kriteria') ||
-          lower.startsWith('syarat') ||
-          lower.startsWith('job description') ||
-          lower.startsWith('deskripsi pekerjaan')) {
-        capturing = true;
-        noteLines.add(line);
-        continue;
-      }
-
-      if (capturing) {
-        if (line.isNotEmpty && (line.startsWith('-') || line.startsWith('•') || line.startsWith('*') || RegExp(r'^\d+\.').hasMatch(line))) {
-          noteLines.add(line);
-          count++;
-          if (count >= 8) break; // Limit notes preview
-        } else if (line.isEmpty && count > 0) {
-          // Empty line after list -> stop capturing
-          break;
-        }
-      }
-    }
-
-    if (noteLines.isEmpty) return null;
-    return noteLines.join('\n');
-  }
-
-  static String _cleanEntity(String val) {
-    return val
-        .replaceAll(RegExp(r'^[:\-\s]+'), '')
-        .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
+    final start = lines.indexWhere(_section.hasMatch);
+    if (start < 0) return null;
+    final notes = lines
+        .skip(start)
+        .takeWhile((l) => !RegExp(
+                r'^(kirim cv|apply now|how to apply|cara melamar|similar jobs|lowongan serupa)',
+                caseSensitive: false)
+            .hasMatch(l))
+        .join('\n')
         .trim();
+    return notes.isEmpty ? null : notes;
   }
 }

@@ -1087,9 +1087,9 @@ class JaLanguage implements BaseLanguage {
   @override
   String get smartParserTitle => 'スマートパーサー';
   @override
-  String get smartParserSubtitle => '求人テキストを貼付して自動入力';
+  String get smartParserSubtitle => '求人テキストまたはリンクを貼り付け';
   @override
-  String get smartParserPasteHint => '求人案内テキストをここに貼り付け...';
+  String get smartParserPasteHint => '求人テキストまたはリンクを貼り付け…';
   @override
   String get smartParserButton => '自動抽出';
   @override
@@ -1105,7 +1105,7 @@ class JaLanguage implements BaseLanguage {
   @override
   String get smartParserApplyToForm => 'フォームに適用';
   @override
-  String get smartParserAutoFillBanner => '求人テキストから自動入力';
+  String get smartParserAutoFillBanner => '求人情報を自動入力';
 
   // Career & Currently Working Hub
   @override

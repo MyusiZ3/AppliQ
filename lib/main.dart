@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -9,6 +11,7 @@ import 'presentation/screens/auth/login_screen.dart';
 import 'presentation/screens/main_nav.dart';
 import 'presentation/screens/onboarding_screen.dart';
 import 'presentation/widgets/appliq_loading.dart';
+import 'services/background_notification_service.dart';
 import 'services/notification_service.dart';
 import 'utils/language_manager.dart';
 import 'utils/navigator_key.dart';
@@ -31,10 +34,27 @@ void main() async {
           await Supabase.initialize(
             url: AppConfig.supabaseUrl,
             publishableKey: AppConfig.supabaseAnonKey,
+            authOptions: FlutterAuthClientOptions(
+              localStorage: SharedPreferencesLocalStorage(
+                persistSessionKey: AppConfig.supabaseSessionKey,
+              ),
+            ),
           );
         } catch (_) {}
       }(),
   ]);
+
+  final auth = Supabase.instance.client.auth;
+  final initialReminderOwner = BackgroundNotificationService.setSessionOwner(
+    auth.currentSession?.user.id,
+  );
+  auth.onAuthStateChange.listen((event) {
+    unawaited(BackgroundNotificationService.setSessionOwner(event.session?.user.id));
+  }, onError: (Object error) {
+    // Network refresh errors do not invalidate the local offline session.
+    debugPrint('Could not refresh authentication state');
+  });
+  await initialReminderOwner;
 
   final JobRepository repository = SupabaseJobRepository();
 

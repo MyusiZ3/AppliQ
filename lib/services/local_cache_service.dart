@@ -14,35 +14,12 @@ class LocalCacheService {
   static const String _prefixLogs = 'appliq_cache_logs_';
   static const String _prefixStats = 'appliq_cache_stats_';
   static const String _keyDraftForm = 'appliq_draft_application_form';
-  static const String _keyLastActiveUserId = 'appliq_last_active_user_id';
-
-  static Future<void> saveLastActiveUserId(String userId) async {
-    try {
-      if (userId.isEmpty) return;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyLastActiveUserId, userId);
-    } catch (e) {
-      if (kDebugMode) debugPrint('LocalCacheService.saveLastActiveUserId error: $e');
-    }
-  }
-
-  static Future<String?> getLastActiveUserId() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(_keyLastActiveUserId);
-    } catch (e) {
-      if (kDebugMode) debugPrint('LocalCacheService.getLastActiveUserId error: $e');
-      return null;
-    }
-  }
-
   // --- JOB APPLICATIONS CACHE ---
   static Future<void> saveApplications(String userId, List<JobApplication> apps) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonList = apps.map((app) => app.toJson()).toList();
       await prefs.setString('$_prefixApps$userId', jsonEncode(jsonList));
-      await prefs.setString(_keyLastActiveUserId, userId);
     } catch (e) {
       if (kDebugMode) debugPrint('LocalCacheService.saveApplications error: $e');
     }
@@ -198,7 +175,6 @@ class LocalCacheService {
   static Future<void> clearUserCache(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getString(_keyLastActiveUserId) == userId) await prefs.remove(_keyLastActiveUserId);
       await prefs.remove('$_prefixApps$userId');
       await prefs.remove('$_prefixProfile$userId');
       await prefs.remove('$_prefixLogs$userId');

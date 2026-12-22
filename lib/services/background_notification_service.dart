@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/config/app_config.dart';
 import '../data/models/application_log.dart';
 import 'package:flutter/widgets.dart';
 import 'package:workmanager/workmanager.dart';
@@ -37,6 +40,71 @@ void appliqBackgroundDispatcher() {
 /// (mengadaptasi arsitektur background task dari MyDuitGweh).
 class BackgroundNotificationService {
   static bool _isInitialized = false;
+  static const _sessionOwnerKey = 'appliq_reminder_session_owner';
+
+  static Future<void> setSessionOwner(String? userId) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+
+    var changed = false;
+    _queue = _queue.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
+        final owner = prefs.getString(_sessionOwnerKey);
+        if (userId != null && owner == userId) return;
+        await prefs.remove(_sessionOwnerKey);
+        await cancelPeriodicCheck();
+        await NotificationService.instance.cancelAll();
+        if (userId != null) await prefs.setString(_sessionOwnerKey, userId);
+        changed = true;
+      } catch (_) {
+        debugPrint('Could not update the reminder session owner');
+      }
+    });
+    await _queue;
+    if (changed && userId != null && await _readSessionOwner() == userId) {
+      // Rebuild reminders without blocking startup on plugin work.
+      unawaited(schedulePeriodicCheck());
+      unawaited(sync(repair: true));
+    }
+  }
+
+  // The background isolate reads the same persisted session as Supabase
+  // without refreshing tokens or contacting the server. A token expiring
+  // while the device is offline does not, by itself, switch the account.
+  static Future<String?> _readSessionOwner() async {
+    try {
+      if (!AppConfig.isSupabaseConfigured) return null;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final owner = prefs.getString(_sessionOwnerKey);
+      final raw = prefs.getString(AppConfig.supabaseSessionKey);
+      if (owner == null || raw == null) return null;
+      final session = Session.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      return session?.user.id == owner ? owner : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> _scheduleForOwner(
+    String userId,
+    int id,
+    String payload,
+    Future<bool> Function() schedule,
+  ) async {
+    if (await _readSessionOwner() != userId) return true;
+    final scheduled = await schedule();
+    if (scheduled && await _readSessionOwner() != userId) {
+      final service = NotificationService.instance;
+      if ((await service.pending()).any(
+        (item) => item.id == id && item.payload == payload,
+      )) {
+        await service.cancelNotification(id);
+      }
+    }
+    return scheduled;
+  }
 
   /// Inisialisasi Workmanager sekali saat startup aplikasi
   static Future<void> init() async {
@@ -57,7 +125,7 @@ class BackgroundNotificationService {
   /// Daftarkan periodic task background setiap 6 jam (Android minimum 15 menit)
   /// agar pengingat follow-up & jadwal tetap berjalan tanpa perlu membuka app terlebih dahulu.
   static Future<void> schedulePeriodicCheck({int intervalHours = 6}) async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid || await _readSessionOwner() == null) return;
     try {
       if (!_isInitialized) await init();
       final effectiveMinutes = (intervalHours * 60).clamp(15, 1440);
@@ -101,7 +169,7 @@ class BackgroundNotificationService {
         await _reconcile(repair: repair && Platform.isAndroid);
       } catch (error) {
         debugPrint('Reminder sync: $error');
-        if (!Platform.isAndroid) return;
+        if (!Platform.isAndroid || await _readSessionOwner() == null) return;
         // The user may close the app immediately after saving an agenda.
         try {
           if (!_isInitialized) await init();
@@ -128,7 +196,21 @@ class BackgroundNotificationService {
   }
 
   static Future<void> runBackgroundCheck() async {
-    await (await SharedPreferences.getInstance()).reload();
+    await AppConfig.initialize();
+    if (!AppConfig.isSupabaseConfigured) return;
+    if (await _readSessionOwner() == null) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      if (prefs.getString(AppConfig.supabaseSessionKey) == null) {
+        await NotificationService.instance.init();
+        // A different isolate may have signed in during plugin initialization.
+        await prefs.reload();
+        if (prefs.getString(AppConfig.supabaseSessionKey) == null) {
+          await NotificationService.instance.cancelAll();
+        }
+      }
+      return;
+    }
     await LanguageManager.init();
     NotificationService.instance.invalidateEnabledCache();
     // On Android pendingNotificationRequests reads a plugin cache, not
@@ -143,7 +225,7 @@ class BackgroundNotificationService {
     await service.init();
     if (!service.isInitialized) throw StateError('Notification setup failed');
     if (!await service.isEnabled() || !await service.hasPermission()) return;
-    final user = await LocalCacheService.getLastActiveUserId();
+    final user = await _readSessionOwner();
     if (user == null) return;
     final apps = await LocalCacheService.getApplications(user);
     if (apps == null) return;
@@ -179,13 +261,19 @@ class BackgroundNotificationService {
         LanguageManager.current.name
       ]);
       if (pending.remove(id) == payload && !repair) continue;
-      final scheduled = await service.scheduleFollowUpReminder(
+      final scheduled = await _scheduleForOwner(
+        user,
+        id,
+        payload,
+        () => service.scheduleFollowUpReminder(
           id: id,
           company: app.companyName,
           position: app.positionTitle,
           targetDate: target,
           applicationId: app.id,
-          payload: payload);
+          payload: payload,
+        ),
+      );
       if (!scheduled) failed = true;
     }
     final digest = pending.remove(8888);
@@ -202,10 +290,15 @@ class BackgroundNotificationService {
       if (digest == null || (now.hour != 9 && (digest != payload || repair))) {
         final first =
             DateTime(now.year, now.month, now.day + (now.hour >= 9 ? 1 : 0), 9);
-        if (!await service.scheduleDigest(
-            first, stale.length, company, payload)) failed = true;
+        final scheduled = await _scheduleForOwner(
+          user,
+          8888,
+          payload,
+          () => service.scheduleDigest(first, stale.length, company, payload),
+        );
+        if (!scheduled) failed = true;
       }
-    } else if (digest != null) {
+    } else if (digest != null && await _readSessionOwner() == user) {
       await service.cancelNotification(8888);
     }
     if (logs != null) {
@@ -243,14 +336,20 @@ class BackgroundNotificationService {
                 : lead;
         if (!date.subtract(Duration(minutes: minutes)).isAfter(now)) continue;
         pending.remove(id);
-        final scheduled = await service.scheduleInterviewReminder(
+        final scheduled = await _scheduleForOwner(
+          user,
+          id,
+          payload,
+          () => service.scheduleInterviewReminder(
             id: id,
             company: app.companyName,
             position: app.positionTitle,
             stageName: log.stageName,
             scheduledAt: date,
             remindMinutesBefore: minutes,
-            payload: payload);
+            payload: payload,
+          ),
+        );
         if (scheduled) {
           await prefs.setStringList(key, ['$stamp', '$minutes']);
         } else {
@@ -260,6 +359,7 @@ class BackgroundNotificationService {
       // This plugin is used only for agendas and follow-ups, including
       // pre-upgrade alarms that did not yet have a payload.
       for (final id in pending.keys) {
+        if (await _readSessionOwner() != user) break;
         await service.cancelNotification(id);
       }
     }

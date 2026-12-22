@@ -14,6 +14,10 @@ class AppConfig {
     useMockData = mockConfig.toLowerCase() == 'true' || !isSupabaseConfigured;
   }
 
+  // Keep the SDK's existing storage key so upgrades retain the local session.
+  static String get supabaseSessionKey =>
+      'sb-${Uri.parse(supabaseUrl).host.split(".").first}-auth-token';
+
   static bool get isSupabaseConfigured =>
       supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
 }

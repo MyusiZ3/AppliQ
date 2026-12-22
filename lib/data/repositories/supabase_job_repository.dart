@@ -49,30 +49,28 @@ class SupabaseJobRepository implements JobRepository {
     final user = _supabase.auth.currentUser;
     if (user == null) return null;
 
-    if (!forceRefresh && _cachedProfile != null) {
+    if (!forceRefresh && _cachedProfile?.id == user.id) {
       return _cachedProfile;
     }
 
     // Ambil dari local disk cache terlebih dahulu jika cache memori belum ada (Instant 0ms)
-    if (!forceRefresh && _cachedProfile == null) {
+    if (!forceRefresh) {
       final diskProfile = await LocalCacheService.getUserProfile(user.id);
-      if (diskProfile != null) {
+      if (_supabase.auth.currentUser?.id != user.id) return null;
+      if (diskProfile?.id == user.id) {
         _cachedProfile = diskProfile;
         _syncProfileSilently(user);
         return _cachedProfile;
       }
     }
 
-    if (_inFlightProfile != null) {
-      return _inFlightProfile!;
-    }
-
-    _inFlightProfile = _fetchProfileOnline(user);
+    final pending = _inFlightProfile ??= _fetchProfileOnline(user);
     try {
-      final profile = await _inFlightProfile!;
-      return profile;
+      final profile = await pending;
+      if (_supabase.auth.currentUser?.id != user.id) return null;
+      return profile?.id == user.id ? profile : null;
     } finally {
-      _inFlightProfile = null;
+      if (identical(_inFlightProfile, pending)) _inFlightProfile = null;
     }
   }
 
@@ -85,6 +83,7 @@ class SupabaseJobRepository implements JobRepository {
             .eq('id', user.id)
             .maybeSingle(),
       );
+      if (_supabase.auth.currentUser?.id != user.id) return null;
 
       if (data != null) {
         final profile = UserProfile.fromJson(data);
@@ -105,7 +104,8 @@ class SupabaseJobRepository implements JobRepository {
       await LocalCacheService.saveUserProfile(user.id, _cachedProfile!);
       return _cachedProfile;
     } catch (_) {
-      if (_cachedProfile != null) return _cachedProfile;
+      if (_supabase.auth.currentUser?.id != user.id) return null;
+      if (_cachedProfile?.id == user.id) return _cachedProfile;
       _cachedProfile = UserProfile(
         id: user.id,
         email: user.email ?? '',
@@ -201,6 +201,7 @@ class SupabaseJobRepository implements JobRepository {
   Future<void> signOut() => _signOut(_supabase.auth.currentUser?.id);
 
   Future<void> _signOut(String? userId) async {
+    await BackgroundNotificationService.setSessionOwner(null);
     _cachedApplications = null;
     _cachedProfile = null;
     _cachedResume = null;
@@ -218,7 +219,6 @@ class SupabaseJobRepository implements JobRepository {
     if (userId != null) {
       await LocalCacheService.clearUserCache(userId);
     }
-    await BackgroundNotificationService.stop();
     await _supabase.auth.signOut();
     notifyDataChanged();
   }

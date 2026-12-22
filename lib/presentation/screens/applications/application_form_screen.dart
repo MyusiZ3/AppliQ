@@ -538,6 +538,16 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     }
   }
 
+  Future<String> _driveAccountEmail() async {
+    final user = await widget.repository.getCurrentUserProfile();
+    final applicationOwner = widget.applicationToEdit?.userId;
+    if (user == null || user.email.trim().isEmpty ||
+        (applicationOwner != null && user.id != applicationOwner)) {
+      throw StateError('The current AppliQ account could not be verified.');
+    }
+    return user.email;
+  }
+
   Future<void> _handleDriveUpload() async {
     final isEn = LanguageManager.isEnglish;
     final company = _companyController.text.trim();
@@ -552,7 +562,10 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     setState(() => _isUploadingDrive = true);
 
     try {
+      final email = await _driveAccountEmail();
+      if (!mounted) return;
       final uploadResult = await GoogleDriveService.pickAndUploadDocument(
+        expectedEmail: email,
         companyName: company,
         positionTitle: position,
       );
@@ -628,7 +641,12 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       }
       setState(() => _isUploadingDrive = true);
       try {
-        final deleted = await GoogleDriveService.deleteDocument(_cvFileUrl!);
+        final email = await _driveAccountEmail();
+        if (!mounted) return;
+        final deleted = await GoogleDriveService.deleteDocument(
+          _cvFileUrl!,
+          expectedEmail: email,
+        );
         if (!deleted) throw Exception(isEn ? 'Invalid Drive link.' : 'Tautan Drive tidak valid.');
         if (mounted) {
           setState(() {
@@ -716,7 +734,11 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             (application.cvFileUrl == null ||
                 GoogleDriveService.extractFileId(application.cvFileUrl!) !=
                     GoogleDriveService.extractFileId(oldCv))) {
-          await deleteDetachedCv(oldCv);
+          final profile = await widget.repository.getCurrentUserProfile();
+          await deleteDetachedCv(
+            oldCv,
+            expectedEmail: profile?.id == original.userId ? profile!.email : '',
+          );
         } else if (mounted) {
           UIHelper.showSuccessSnackBar(context, AppStrings.successUpdated);
         }

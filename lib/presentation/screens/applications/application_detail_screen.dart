@@ -1881,7 +1881,11 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
       );
       if (mounted) setState(() => _application = saved);
       if (action == 'delete_drive' && saved.cvFileUrl == null) {
-        await deleteDetachedCv(app.cvFileUrl!);
+        final profile = await widget.repository.getCurrentUserProfile();
+        await deleteDetachedCv(
+          app.cvFileUrl!,
+          expectedEmail: profile?.id == app.userId ? profile!.email : '',
+        );
       } else if (mounted) {
         UIHelper.showSuccessSnackBar(context, AppStrings.attachmentDetached);
       }

@@ -4,9 +4,9 @@ import '../../../utils/language_manager.dart';
 import '../../../utils/ui_helper.dart';
 
 /// Only called after Supabase has confirmed the old CV is detached.
-Future<void> deleteDetachedCv(String url) async {
+Future<void> deleteDetachedCv(String url, {required String expectedEmail}) async {
   try {
-    if (await GoogleDriveService.deleteDocument(url)) {
+    if (await GoogleDriveService.deleteDocument(url, expectedEmail: expectedEmail)) {
       UIHelper.showGlobalSuccessToast(AppStrings.fileDeletedDrive);
       return;
     }

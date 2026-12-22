@@ -34,10 +34,17 @@ class GoogleDriveService {
 
   static Future<T> withDrive<T>(
       String email, Future<T> Function(drive.DriveApi) action,
-      {bool interactive = false}) async {
-    var account = await _googleSignIn.signInSilently();
-    if (account == null && interactive) account = await _googleSignIn.signIn();
-    if (account == null || account.email.toLowerCase() != email.toLowerCase()) {
+      {bool interactive = false,
+      Duration timeout = const Duration(seconds: 45)}) async {
+    final expectedEmail = email.trim().toLowerCase();
+    if (expectedEmail.isEmpty) throw StateError('AppliQ account email required');
+
+    var account = _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
+    if (interactive && account?.email.toLowerCase() != expectedEmail) {
+      if (account != null) await _googleSignIn.signOut();
+      account = await _googleSignIn.signIn();
+    }
+    if (account == null || account.email.toLowerCase() != expectedEmail) {
       throw StateError('Google account mismatch');
     }
     if (interactive &&
@@ -47,7 +54,7 @@ class GoogleDriveService {
     final client = GoogleAuthClient(await account.authHeaders);
     try {
       return await action(drive.DriveApi(client))
-          .timeout(const Duration(seconds: 45));
+          .timeout(timeout);
     } finally {
       client.close();
     }
@@ -86,6 +93,7 @@ class GoogleDriveService {
   /// Picks a document from local storage and uploads it to user's personal Google Drive
   /// in the path: `AppliQ / [companyName]_[positionTitle]`
   static Future<Map<String, String>?> pickAndUploadDocument({
+    required String expectedEmail,
     required String companyName,
     required String positionTitle,
   }) async {
@@ -123,58 +131,47 @@ class GoogleDriveService {
       throw Exception('Ukuran berkas melebihi batas maksimal 25 MB.');
     }
 
-    // Authenticate with Google Drive Scope
-    GoogleSignInAccount? googleUser = _googleSignIn.currentUser;
-    googleUser ??= await _googleSignIn.signInSilently();
-    googleUser ??= await _googleSignIn.signIn();
+    return withDrive(expectedEmail, (driveApi) async {
+      // Locate or create subfolder '[Company]_[Job]' inside 'AppliQ'
+      final cleanCompany =
+          companyName.trim().isEmpty ? 'Company' : companyName.trim();
+      final cleanPosition =
+          positionTitle.trim().isEmpty ? 'Job' : positionTitle.trim();
+      final subFolderName = '${cleanCompany}_$cleanPosition'
+          .replaceAll(RegExp(r"['" "/\\?%*:|<> ]"), '_');
+      final subFolderId = await ensureFolder(driveApi, subFolderName);
+      // Prepare media stream and upload file
+      drive.Media media;
+      if (kIsWeb || pickedFile.bytes != null) {
+        media = drive.Media(
+          Stream.value(pickedFile.bytes!),
+          pickedFile.size,
+        );
+      } else {
+        final file = File(pickedFile.path!);
+        media = drive.Media(file.openRead(), await file.length());
+      }
 
-    if (googleUser == null) {
-      throw Exception('Autentikasi Google Drive dibatalkan.');
-    }
+      final fileToUpload = drive.File()
+        ..name = pickedFile.name
+        ..parents = [subFolderId];
 
-    final authHeaders = await googleUser.authHeaders;
-    final authenticateClient = GoogleAuthClient(authHeaders);
-    final driveApi = drive.DriveApi(authenticateClient);
-
-    // 2. Locate or create subfolder '[Company]_[Job]' inside 'AppliQ'
-    final cleanCompany =
-        companyName.trim().isEmpty ? 'Company' : companyName.trim();
-    final cleanPosition =
-        positionTitle.trim().isEmpty ? 'Job' : positionTitle.trim();
-    final subFolderName = '${cleanCompany}_$cleanPosition'
-        .replaceAll(RegExp(r"['" "/\\?%*:|<> ]"), '_');
-    final subFolderId = await ensureFolder(driveApi, subFolderName);
-    // 3. Prepare media stream and upload file
-    drive.Media media;
-    if (kIsWeb || pickedFile.bytes != null) {
-      media = drive.Media(
-        Stream.value(pickedFile.bytes!),
-        pickedFile.size,
+      final uploadedFile = await driveApi.files.create(
+        fileToUpload,
+        uploadMedia: media,
+        $fields: 'id, name, webViewLink, webContentLink',
       );
-    } else {
-      final file = File(pickedFile.path!);
-      media = drive.Media(file.openRead(), await file.length());
-    }
 
-    final fileToUpload = drive.File()
-      ..name = pickedFile.name
-      ..parents = [subFolderId];
+      final viewLink = uploadedFile.webViewLink ??
+          'https://drive.google.com/file/d/${uploadedFile.id}/view';
 
-    final uploadedFile = await driveApi.files.create(
-      fileToUpload,
-      uploadMedia: media,
-      $fields: 'id, name, webViewLink, webContentLink',
-    );
-
-    final viewLink = uploadedFile.webViewLink ??
-        'https://drive.google.com/file/d/${uploadedFile.id}/view';
-
-    return {
-      'fileName': pickedFile.name,
-      'fileUrl': viewLink,
-      'folderPath': 'AppliQ/$subFolderName',
-      'fileId': uploadedFile.id ?? '',
-    };
+      return {
+        'fileName': pickedFile.name,
+        'fileUrl': viewLink,
+        'folderPath': 'AppliQ/$subFolderName',
+        'fileId': uploadedFile.id ?? '',
+      };
+    }, interactive: true, timeout: const Duration(minutes: 5));
   }
 
   /// Extracts the Google Drive file ID from a URL or raw ID string
@@ -192,33 +189,20 @@ class GoogleDriveService {
   }
 
   /// Deletes a file from Google Drive permanently
-  static Future<bool> deleteDocument(String urlOrId) async {
+  static Future<bool> deleteDocument(
+    String urlOrId, {
+    required String expectedEmail,
+  }) async {
     final fileId = extractFileId(urlOrId);
-    if (fileId == null || fileId.isEmpty) {
-      return false;
-    }
+    if (fileId == null || fileId.isEmpty) return false;
 
-    GoogleSignInAccount? googleUser = _googleSignIn.currentUser;
-    googleUser ??= await _googleSignIn.signInSilently();
-    googleUser ??= await _googleSignIn.signIn();
-
-    if (googleUser == null) {
-      throw Exception('Autentikasi Google Drive dibatalkan.');
-    }
-
-    final authHeaders = await googleUser.authHeaders;
-    final authenticateClient = GoogleAuthClient(authHeaders);
-    final driveApi = drive.DriveApi(authenticateClient);
-
-    try {
-      await driveApi.files.delete(fileId);
-      return true;
-    } catch (e) {
-      // If the file is already deleted or not found (404), consider operation successful
-      if (e.toString().contains('404') || e.toString().contains('notFound')) {
-        return true;
+    return withDrive(expectedEmail, (driveApi) async {
+      try {
+        await driveApi.files.delete(fileId);
+      } on drive.DetailedApiRequestError catch (error) {
+        if (error.status != 404) rethrow;
       }
-      rethrow;
-    }
+      return true;
+    }, interactive: true);
   }
 }

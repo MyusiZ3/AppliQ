@@ -36,14 +36,15 @@ class JobLinkService {
     return null;
   }
 
-  static String _plain(Element? root) {
+  static String _plain(Element? root, {bool includeAside = false}) {
     if (root == null) return '';
-    for (final node in root
-        .querySelectorAll('script,style,nav,footer,aside,form,noscript,svg')) {
+    const excluded = 'script,style,nav,footer,form,noscript,svg';
+    for (final node in root.querySelectorAll(
+        includeAside ? excluded : '$excluded,aside')) {
       node.remove();
     }
     for (final node
-        in root.querySelectorAll('p,li,br,div,h1,h2,h3,h4,tr,section')) {
+        in root.querySelectorAll('p,li,br,div,h1,h2,h3,h4,h5,h6,tr,section')) {
       node.append(Text('\n'));
     }
     return root.text
@@ -121,8 +122,8 @@ class JobLinkService {
     final description = job?['description'];
     final body = description is String
         ? _plain(html.parse(description).body)
-        : _plain(doc.querySelector('[itemprop=description],main,article') ??
-            doc.body);
+        : _plain((doc.querySelector('[itemprop=description],main,article') ??
+                doc.body)?.clone(true));
     final type = first(job?['employmentType']);
     final text = [
       if (heading != null) heading.split(' | ').first,
@@ -139,12 +140,22 @@ class JobLinkService {
     if (title == null && employer == null) {
       throw const FormatException('Job information missing');
     }
+    // Portals can render the employer card outside the JobPosting description.
+    final companyAbout = organizationAbout ??
+        JobDescriptionParser.extractCompanyAbout(
+          body,
+          companyName: employer,
+        ) ??
+        JobDescriptionParser.extractCompanyAbout(
+          _plain(doc.body?.clone(true), includeAside: true),
+          companyName: employer,
+        );
     final link = JobDescriptionParser.parse(url);
     return ParsedJobDescription(
         jobUrl: url,
         jobPortal: link.jobPortal ?? JobPortal.website,
         companyName: employer,
-        companyAbout: organizationAbout ?? parsed.companyAbout,
+        companyAbout: companyAbout,
         positionTitle: title,
         location: parsed.location,
         employmentType: parsed.employmentType,

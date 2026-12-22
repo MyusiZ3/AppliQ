@@ -217,12 +217,17 @@ class JobDescriptionParser {
                 caseSensitive: false),
             '')
         .trim();
-    final notes = _extractNotes(
-        jobText.split(RegExp(r'\r?\n')).map((s) => s.trim()).toList());
+    final finalSection = companySection.about != null
+        ? companySection
+        : _extractCompanySection(text, companyName: companyName);
+    final notes = _extractNotes(finalSection.textWithoutAbout
+        .split(RegExp(r'\r?\n'))
+        .map((s) => s.trim())
+        .toList());
 
     return ParsedJobDescription(
       companyName: companyName,
-      companyAbout: companySection.about,
+      companyAbout: finalSection.about,
       positionTitle: positionTitle,
       location: location?.isEmpty == true ? null : location,
       workSystem: workSystem,
@@ -237,27 +242,57 @@ class JobDescriptionParser {
   static const maxCompanyAboutLength = 2000;
 
   static final _companyHeading = RegExp(
-    r'^\s*(?:about (?:us|(?:the )?company|(?:the )?employer)|company (?:overview|profile|description)|tentang (?:perusahaan|kami)|profil perusahaan|sekilas perusahaan)(?:\s*[:–—-]\s*(.*))?$',
+    r'^(?:about (?:us|(?:the )?company|(?:the )?employer)|company (?:overview|profile|description)|tentang (?:perusahaan|kami)|profil perusahaan|sekilas (?:tentang )?perusahaan)(?:\s*[:–—-]\s*(.*))?$',
     caseSensitive: false,
   );
 
   static final _nextCompanySection = RegExp(
-    r'^(?:(?:job title|role|position|company(?: name)?|employment type|work mode|location|lokasi|posisi|gaji|salary)\s*[:=]|what (?:you.ll do|we offer)|how to apply|apply now|cara melamar|kirim cv|about the (?:team|job|role)|equal opportunity|similar jobs|lowongan serupa)',
+    r'^(?:(?:job title|role|position|company(?: name)?|employment type|work mode|location|lokasi|posisi|gaji|salary)\s*[:=]|(?:what (?:you.ll do|we offer)|how to apply|apply now|cara melamar|kirim cv|about the (?:team|job|role)|tentang posisi|equal opportunity|similar jobs|lowongan serupa|lowongan lainnya|laporkan lowongan|tips aman cari kerja|jika (?:anda|kamu) memenuhi)\b)',
     caseSensitive: false,
   );
 
+  static final _companyMetadata = RegExp(
+    r'^(?:industri|industry|lokasi(?: utama)?|location|ukuran perusahaan|company size|alamat kantor|office address|website|situs web|budaya|culture|benefit perusahaan|tunjangan|company benefits|kehidupan dan budaya)\s*[:.]?$',
+    caseSensitive: false,
+  );
+  static final _companyUiLabel = RegExp(
+    r'^(?:(?:image|gambar):\s*.+|selengkapnya|lihat selengkapnya|lihat profil perusahaan|read more|show more|see more|view company profile)$',
+    caseSensitive: false,
+  );
+  static final _employeeCount = RegExp(
+    r'^\d[\d.,+]*(?:\s*[-–—]\s*\d[\d.,+]*)?\s+(?:karyawan|pegawai|employees?)$',
+    caseSensitive: false,
+  );
+
+  static String? extractCompanyAbout(String text, {String? companyName}) =>
+      _extractCompanySection(text, companyName: companyName).about;
+
   static ({String? about, String textWithoutAbout}) _extractCompanySection(
-    String text,
-  ) {
-    final lines = text.split(RegExp(r'\r?\n'));
+    String text, {
+    String? companyName,
+  }) {
+    final lines = text.replaceAll('\u00a0', ' ').replaceAll('：', ':')
+        .split(RegExp(r'\r?\n'));
+    final name = companyName?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final namedHeading = name == null || name.isEmpty
+        ? null
+        : RegExp(
+            r'^(?:tentang (?:perusahaan )?|about )' +
+                RegExp.escape(name) +
+                r'(?:\s*[:–—-]\s*(.*))?$',
+            caseSensitive: false,
+          );
     String cleanHeading(String line) => line
         .trim()
         .replaceFirst(RegExp(r'^[#*•\-]+\s*'), '')
         .replaceAll('**', '')
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
         .trim();
 
     for (var start = 0; start < lines.length; start++) {
-      final heading = _companyHeading.firstMatch(cleanHeading(lines[start]));
+      final label = cleanHeading(lines[start]);
+      final heading =
+          _companyHeading.firstMatch(label) ?? namedHeading?.firstMatch(label);
       if (heading == null) continue;
       final paragraph = <String>[if (heading[1] != null) heading[1]!];
       var end = start + 1;
@@ -266,10 +301,21 @@ class JobDescriptionParser {
         if (_section.hasMatch(line) ||
             _nextCompanySection.hasMatch(line) ||
             _companyHeading.hasMatch(line) ||
+            (namedHeading?.hasMatch(line) ?? false) ||
+            _companyMetadata.hasMatch(line) ||
             RegExp(r'^#{1,6}\s').hasMatch(lines[end].trim())) {
           break;
         }
-        paragraph.add(lines[end].trim());
+        if (heading[1]?.trim().isNotEmpty != true &&
+            !_containsCompanyParagraph(paragraph) &&
+            _employeeCount.hasMatch(line)) {
+          // Glints puts the industry immediately before the employee count.
+          paragraph.clear();
+        } else if (!_companyUiLabel.hasMatch(line) &&
+            (paragraph.any((part) => part.isNotEmpty) ||
+                line.toLowerCase() != name?.toLowerCase())) {
+          paragraph.add(lines[end].trim());
+        }
         end++;
       }
       final about = normalizeCompanyAbout(paragraph.join('\n'));
@@ -282,6 +328,9 @@ class JobDescriptionParser {
     }
     return (about: null, textWithoutAbout: text);
   }
+
+  static bool _containsCompanyParagraph(List<String> lines) =>
+      lines.any((line) => line.split(RegExp(r'\s+')).length >= 8);
 
   static String? normalizeCompanyAbout(String value) {
     final text = value.trim();

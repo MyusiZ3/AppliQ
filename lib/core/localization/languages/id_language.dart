@@ -319,6 +319,24 @@ class IdLanguage implements BaseLanguage {
   String get vacancyInfoSection => 'Informasi Lowongan';
   @override
   String get companyNameLabel => 'Nama Perusahaan *';
+
+  @override
+  String get aboutCompany => 'Tentang Perusahaan';
+
+  @override
+  String get companyAboutHint => 'Tulis deskripsi singkat perusahaan';
+
+  @override
+  String get companyAboutEmpty => 'Belum ada deskripsi.';
+
+  @override
+  String get companyAboutLoadError => 'Deskripsi gagal dimuat.';
+
+  @override
+  String get companyAboutReload => 'Muat ulang Tentang Perusahaan';
+
+  @override
+  String get companyAboutTooLong => 'Deskripsi maksimal 2.000 karakter.';
   @override
   String get companyNameHint => 'e.g. GoTo, Shopee, BCA, Telkom';
   @override

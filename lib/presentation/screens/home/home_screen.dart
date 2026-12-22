@@ -1726,6 +1726,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isMono = ThemeManager.isMonochrome;
     final isEn = LanguageManager.isEnglish;
+    final about = widget.repository.getCompanyAbout(apps.first);
 
     showModalBottomSheet(
       context: context,
@@ -1853,29 +1854,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 12),
 
-              // Sub-header
-              Text(
-                isEn
-                    ? 'Applied Jobdesk & Roles'
-                    : 'Daftar Jobdesk / Posisi yang Dilamar',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                  color: isDark ? AppColors.textHintDark : AppColors.textHint,
-                ),
-              ),
-              const SizedBox(height: 10),
-
               // Scrollable List of Jobs
               Flexible(
                 child: ListView.separated(
                   shrinkWrap: true,
                   physics: const BouncingScrollPhysics(),
-                  itemCount: apps.length,
+                  itemCount: apps.length + 1,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (itemCtx, index) {
-                    final app = apps[index];
+                    if (index == 0) {
+                      final text = Theme.of(itemCtx).textTheme;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(AppStrings.aboutCompany, style: text.titleSmall),
+                          const SizedBox(height: 4),
+                          FutureBuilder<String?>(
+                            future: about,
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState == ConnectionState.waiting) {
+                                return const CupertinoActivityIndicator();
+                              }
+                              final description = snapshot.data;
+                              final message = snapshot.hasError
+                                  ? AppStrings.companyAboutLoadError
+                                  : AppStrings.companyAboutEmpty;
+                              return Text(
+                                description ?? message,
+                                style: text.bodyMedium,
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                            isEn ? 'Applied roles' : 'Posisi yang Dilamar',
+                            style: text.titleSmall,
+                          ),
+                        ],
+                      );
+                    }
+                    final app = apps[index - 1];
                     final dateFormatted =
                         DateFormat('dd MMM yyyy').format(app.appliedDate);
 

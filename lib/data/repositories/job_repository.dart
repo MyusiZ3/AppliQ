@@ -20,6 +20,13 @@ abstract class JobRepository {
     required JobApplication original,
   });
   Future<void> renameCompany(List<JobApplication> roles,String name);
+  Future<String?> getCompanyAbout(JobApplication application);
+  Future<void> editCompany(
+    List<JobApplication> roles,
+    String name, {
+    required String? about,
+    required bool updateAbout,
+  });
   Future<void> deleteApplication(String id);
   Future<void> toggleFavorite(String id);
 
@@ -49,6 +56,7 @@ abstract class JobRepository {
 class ApplicationWriteException implements Exception {
   const ApplicationWriteException({
     required this.table,
+    this.operation,
     required this.code,
     required this.message,
     required this.details,
@@ -57,6 +65,7 @@ class ApplicationWriteException implements Exception {
   });
 
   final String table;
+  final String? operation;
   final String? code;
   final String message;
   final String? details;

@@ -332,7 +332,7 @@ class UIHelper {
         value == null || value.trim().isEmpty ? '—' : value.trim();
 
     final report = [
-      'PATCH ${error.table}',
+      error.operation ?? 'PATCH ${error.table}',
       'Code: ${display(error.code)}',
       'Message: ${display(error.message)}',
       'Details: ${display(error.details)}',

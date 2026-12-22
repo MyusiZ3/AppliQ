@@ -167,6 +167,12 @@ abstract class BaseLanguage {
   String get editApplicationTitle;
   String get vacancyInfoSection;
   String get companyNameLabel;
+  String get aboutCompany;
+  String get companyAboutHint;
+  String get companyAboutEmpty;
+  String get companyAboutLoadError;
+  String get companyAboutReload;
+  String get companyAboutTooLong;
   String get companyNameHint;
   String get companyNameRequired;
   String get positionTitleLabel;

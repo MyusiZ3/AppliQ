@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../../services/background_notification_service.dart';
+import '../../services/company_logo_service.dart' show companyKey;
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -422,43 +423,56 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
-  Future<void> renameCompany(List<JobApplication> roles,String name) async {
-    final ids=roles.map((app)=>app.id).toSet();
-    if(ids.isEmpty || name.trim().isEmpty) throw ArgumentError('Missing company');
-    final userId=_supabase.auth.currentUser!.id;
-    final patch = {
-      'company_name': name.trim(),
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    };
-    final updated = await _diagnosePatch<List<Map<String, dynamic>>>(
-      'job_applications',
-      patch,
-      () => _supabase
-          .from('job_applications')
-          .update(patch)
-          .eq('user_id', userId)
-          .inFilter('id', ids.toList())
-          .select('id'),
-    );
-    if (updated.length != ids.length) {
-      throw ApplicationWriteException(
-        table: 'job_applications',
-        code: 'ROW_COUNT_MISMATCH',
-        message: 'Some applications could not be renamed.',
-        details: 'Expected ${ids.length} rows, updated ${updated.length}.',
-        hint: 'Refresh your applications before retrying.',
-        payload: jsonEncode({'company_name': '[text]', 'updated_at': patch['updated_at']}),
-      );
+  Future<String?> getCompanyAbout(JobApplication application) async {
+    final row = await _supabase
+        .from('job_applications')
+        .select('company_profiles!job_applications_company_profile_fkey(about)')
+        .eq('id', application.id)
+        .eq('user_id', application.userId)
+        .single();
+    final company = row['company_profiles'] as Map<String, dynamic>?;
+    return company?['about'] as String?;
+  }
+
+  @override
+  Future<void> renameCompany(List<JobApplication> roles, String name) =>
+      editCompany(roles, name, about: null, updateAbout: false);
+
+  @override
+  Future<void> editCompany(
+    List<JobApplication> roles,
+    String name, {
+    required String? about,
+    required bool updateAbout,
+  }) async {
+    final original = roles.first;
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null || userId != original.userId) {
+      throw StateError('Account changed');
     }
-    final apps=_cachedApplications;
-    if(apps!=null){
-      for(int i=0;i<apps.length;i++){
-        if(ids.contains(apps[i].id)) apps[i]=apps[i].copyWith(companyName:name.trim());
+    final args = <String, dynamic>{
+      'old_name': original.companyName,
+      'new_name': name,
+      'new_about': about,
+      'update_about': updateAbout,
+    };
+    await _diagnosePatch('company_profiles', args, () async {
+      await _supabase.rpc('edit_company_profile', params: args);
+    }, operation: 'RPC edit_company_profile');
+
+    if (_supabase.auth.currentUser?.id != userId) return;
+    final apps = _cachedApplications;
+    if (apps != null && name != original.companyName) {
+      final oldKey = companyKey(original.companyName);
+      for (var i = 0; i < apps.length; i++) {
+        if (companyKey(apps[i].companyName) == oldKey) {
+          apps[i] = apps[i].copyWith(companyName: name);
+        }
       }
-      await LocalCacheService.saveApplications(userId,apps);
+      await LocalCacheService.saveApplications(userId, apps);
       await BackgroundNotificationService.sync();
     }
-    _cachedStats=null;
+    _cachedStats = null;
     notifyDataChanged();
   }
 
@@ -492,8 +506,9 @@ class SupabaseJobRepository implements JobRepository {
   Future<T> _diagnosePatch<T>(
     String table,
     Map<String, dynamic> patch,
-    Future<T> Function() write,
-  ) async {
+    Future<T> Function() write, {
+    String? operation,
+  }) async {
     try {
       return await write();
     } on PostgrestException catch (error) {
@@ -560,6 +575,7 @@ class SupabaseJobRepository implements JobRepository {
 
       throw ApplicationWriteException(
         table: table,
+        operation: operation,
         code: error.code,
         message: sanitize(error.message)!,
         details: sanitize(error.details?.toString()),

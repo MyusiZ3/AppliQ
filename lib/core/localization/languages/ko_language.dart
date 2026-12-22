@@ -320,6 +320,24 @@ class KoLanguage implements BaseLanguage {
   String get vacancyInfoSection => '공고 기본 정보';
   @override
   String get companyNameLabel => '회사명 *';
+
+  @override
+  String get aboutCompany => '회사 소개';
+
+  @override
+  String get companyAboutHint => '회사에 대한 간단한 소개를 입력하세요';
+
+  @override
+  String get companyAboutEmpty => '아직 회사 소개가 없습니다.';
+
+  @override
+  String get companyAboutLoadError => '회사 소개를 불러오지 못했습니다.';
+
+  @override
+  String get companyAboutReload => '회사 소개 다시 불러오기';
+
+  @override
+  String get companyAboutTooLong => '2,000자 이내로 입력하세요.';
   @override
   String get companyNameHint => '예: 네이버, 카카오, 라인, 쿠팡';
   @override

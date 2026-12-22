@@ -319,6 +319,24 @@ class EnLanguage implements BaseLanguage {
   String get vacancyInfoSection => 'Vacancy Information';
   @override
   String get companyNameLabel => 'Company Name *';
+
+  @override
+  String get aboutCompany => 'About Company';
+
+  @override
+  String get companyAboutHint => 'Write a short company description';
+
+  @override
+  String get companyAboutEmpty => 'No description yet.';
+
+  @override
+  String get companyAboutLoadError => 'Could not load the description.';
+
+  @override
+  String get companyAboutReload => 'Reload About Company';
+
+  @override
+  String get companyAboutTooLong => 'Use up to 2,000 characters.';
   @override
   String get companyNameHint => 'e.g. Google, Apple, Microsoft';
   @override

@@ -195,6 +195,12 @@ class AppStrings {
   static String get editApplicationTitle => current.editApplicationTitle;
   static String get vacancyInfoSection => current.vacancyInfoSection;
   static String get companyNameLabel => current.companyNameLabel;
+  static String get aboutCompany => current.aboutCompany;
+  static String get companyAboutHint => current.companyAboutHint;
+  static String get companyAboutEmpty => current.companyAboutEmpty;
+  static String get companyAboutLoadError => current.companyAboutLoadError;
+  static String get companyAboutReload => current.companyAboutReload;
+  static String get companyAboutTooLong => current.companyAboutTooLong;
   static String get companyNameHint => current.companyNameHint;
   static String get companyNameRequired => current.companyNameRequired;
   static String get positionTitleLabel => current.positionTitleLabel;

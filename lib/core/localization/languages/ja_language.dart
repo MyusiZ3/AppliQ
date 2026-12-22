@@ -320,6 +320,24 @@ class JaLanguage implements BaseLanguage {
   String get vacancyInfoSection => '求人情報';
   @override
   String get companyNameLabel => '企業名 *';
+
+  @override
+  String get aboutCompany => '企業について';
+
+  @override
+  String get companyAboutHint => '企業の概要を入力';
+
+  @override
+  String get companyAboutEmpty => '概要はまだありません。';
+
+  @override
+  String get companyAboutLoadError => '概要を読み込めませんでした。';
+
+  @override
+  String get companyAboutReload => '企業概要を再読み込み';
+
+  @override
+  String get companyAboutTooLong => '2,000文字以内で入力してください。';
   @override
   String get companyNameHint => '例: Google, Sony, トヨタ';
   @override

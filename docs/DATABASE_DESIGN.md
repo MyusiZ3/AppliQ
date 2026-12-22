@@ -583,3 +583,9 @@ GRANT EXECUTE ON FUNCTION public.delete_current_user() TO authenticated;
 | `selected_attachments` | JSONB | NO | '[]'::jsonb | Array JSON berkas lampiran standar cover letter. |
 | `created_at` | TIMESTAMPTZ | NO | NOW() | Timestamp pembuatan resume data. |
 | `updated_at` | TIMESTAMPTZ | NO | NOW() | Timestamp pembaruan resume data terakhir. |
+
+## Profil perusahaan
+
+Jalankan [migrasi profil perusahaan](../supabase/migrations/20261222000000_company_profiles.sql) setelah skema dasar dibuat. Migrasi menghubungkan lamaran yang sudah ada ke satu profil untuk setiap kombinasi pengguna dan nama perusahaan yang dinormalisasi. Trigger menghubungkan lamaran baru dan lamaran yang berpindah perusahaan. Kolom `about` menyimpan deskripsi hingga 2.000 karakter. RLS membatasi akses ke pemilik, dan RPC `edit_company_profile` menyimpan deskripsi serta penggantian nama dalam satu transaksi.
+
+Logo tetap disimpan di Google Drive pribadi. Perangkat Android dan iOS memulihkan cache logo saat sinkronisasi berhasil dengan akun AppliQ dan Google Drive yang sama.

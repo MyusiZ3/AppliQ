@@ -249,6 +249,12 @@ class _CompanyEditorState extends State<CompanyEditor> {
   late final app = widget.roles.first;
   late final name = TextEditingController(text: app.companyName);
   final link = TextEditingController();
+  final about = TextEditingController();
+  late var savedName = app.companyName;
+  late var logoName = app.companyName;
+  String? savedAbout;
+  bool loadingAbout = true;
+  bool failedAbout = false;
   Uint8List? logo;
   bool changed = false, busy = false;
   String? error;
@@ -258,6 +264,7 @@ class _CompanyEditorState extends State<CompanyEditor> {
   void initState() {
     super.initState();
     _load();
+    _loadAbout();
   }
 
   Future<void> _load() async {
@@ -267,10 +274,28 @@ class _CompanyEditorState extends State<CompanyEditor> {
     } catch (_) {}
   }
 
+  Future<void> _loadAbout() async {
+    setState(() {
+      loadingAbout = true;
+      failedAbout = false;
+    });
+    try {
+      final value = await widget.repository.getCompanyAbout(app);
+      if (!mounted) return;
+      savedAbout = value;
+      about.text = value ?? '';
+    } catch (_) {
+      failedAbout = true;
+    } finally {
+      if (mounted) setState(() => loadingAbout = false);
+    }
+  }
+
   @override
   void dispose() {
     name.dispose();
     link.dispose();
+    about.dispose();
     super.dispose();
   }
 
@@ -300,6 +325,10 @@ class _CompanyEditorState extends State<CompanyEditor> {
       setState(() => error = AppStrings.companyNameRequired);
       return;
     }
+    if (about.text.trim().runes.length > 2000) {
+      setState(() => error = AppStrings.companyAboutTooLong);
+      return;
+    }
     if (link.text.trim().isNotEmpty) {
       await _choose(true);
       if (!mounted || error != null) return;
@@ -309,48 +338,46 @@ class _CompanyEditorState extends State<CompanyEditor> {
       error = null;
     });
     final repo = widget.repository;
-    final rename = next != app.companyName;
-    bool renamed = false;
+    final description = about.text.trim();
+    final nextAbout = description.isEmpty ? null : description;
+    final updateAbout = !failedAbout && nextAbout != savedAbout;
+    var savingLogo = false;
     try {
       final user = await repo.getCurrentUserProfile();
       if (user == null || user.id != app.userId) {
         throw StateError('Account changed');
       }
-      if (rename) {
-        final apps = await repo.getApplications();
-        if (companyKey(next) != companyKey(app.companyName) &&
-            apps.any((a) => companyKey(a.companyName) == companyKey(next))) {
-          error = id
-              ? 'Nama perusahaan sudah ada.'
-              : 'Company name already exists.';
-          return;
-        }
-        await repo.renameCompany(widget.roles, next);
-        renamed = true;
+      if (next != savedName || updateAbout) {
+        await repo.editCompany(
+          [for (final role in widget.roles) role.copyWith(companyName: savedName)],
+          next,
+          about: nextAbout,
+          updateAbout: updateAbout,
+        );
+        savedName = next;
+        if (updateAbout) savedAbout = nextAbout;
       }
-      if (changed || (rename && logo != null)) {
-        await CompanyLogoService.save(user, app.companyName, next, logo);
+      if (changed || (companyKey(next) != companyKey(logoName) && logo != null)) {
+        savingLogo = true;
+        await CompanyLogoService.save(user, logoName, next, logo);
+        logoName = next;
+        changed = false;
       }
       if (mounted) Navigator.pop(context);
     } on ApplicationWriteException catch (e) {
-      if (mounted) await UIHelper.showApplicationWriteError(context, e);
-    } catch (_) {
-      if (renamed) {
-        try {
-          await repo.renameCompany(widget.roles, app.companyName);
-        } catch (e) {
-          if (mounted && e is ApplicationWriteException) {
-            await UIHelper.showApplicationWriteError(context, e);
-          }
-          error = id
-              ? 'Nama berubah, logo gagal disimpan. Muat ulang data.'
-              : 'Name changed but logo failed. Refresh your data.';
-          return;
-        }
+      if (e.code == '23505') {
+        error = id ? 'Nama perusahaan sudah ada.' : 'Company name already exists.';
+      } else if (mounted) {
+        await UIHelper.showApplicationWriteError(context, e);
       }
-      error = id
-          ? 'Gagal menyimpan. Periksa koneksi dan izin akun Google Drive.'
-          : 'Could not save. Check your connection and Google Drive access.';
+    } catch (_) {
+      if (savingLogo) {
+        error = id
+            ? 'Detail tersimpan. Logo gagal disimpan ke Google Drive.'
+            : 'Details saved. The logo could not be saved to Google Drive.';
+      } else {
+        error = id ? 'Gagal menyimpan perusahaan.' : 'Could not save company.';
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -460,6 +487,28 @@ class _CompanyEditorState extends State<CompanyEditor> {
                               labelText: AppStrings.companyNameLabel),
                         ),
                         const SizedBox(height: 14),
+                        if (loadingAbout)
+                          const Center(child: CupertinoActivityIndicator())
+                        else if (failedAbout)
+                          TextButton(
+                            onPressed: busy ? null : _loadAbout,
+                            child: Text(AppStrings.companyAboutReload),
+                          )
+                        else
+                          TextField(
+                            controller: about,
+                            enabled: !busy,
+                            minLines: 3,
+                            maxLines: 6,
+                            maxLength: 2000,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              labelText: AppStrings.aboutCompany,
+                              hintText: AppStrings.companyAboutHint,
+                              alignLabelWithHint: true,
+                            ),
+                          ),
+                        const SizedBox(height: 14),
                         TextField(
                           controller: link,
                           enabled: !busy,
@@ -503,7 +552,7 @@ class _CompanyEditorState extends State<CompanyEditor> {
                                           : const Color(0xFFB42318)))),
                         const SizedBox(height: 20),
                         ElevatedButton(
-                            onPressed: busy ? null : _save,
+                            onPressed: busy || loadingAbout ? null : _save,
                             child: busy
                                 ? const CupertinoActivityIndicator()
                                 : Text(AppStrings.save)),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:uuid/uuid.dart';
 import '../../core/constants/app_enums.dart';
+import '../../services/company_logo_service.dart' show companyKey;
 import '../models/application_log.dart';
 import '../models/job_application.dart';
 import '../models/user_profile.dart';
@@ -9,6 +10,31 @@ import 'application_patch.dart';
 import 'job_repository.dart';
 
 class MockJobRepository implements JobRepository {
+  final _companyAbout = <(String, String), String>{};
+
+  @override
+  Future<String?> getCompanyAbout(JobApplication application) async =>
+      _companyAbout[(application.userId, companyKey(application.companyName))];
+
+  @override
+  Future<void> editCompany(
+    List<JobApplication> roles,
+    String name, {
+    required String? about,
+    required bool updateAbout,
+  }) async {
+    final app = roles.first;
+    final oldKey = (app.userId, companyKey(app.companyName));
+    final newKey = (app.userId, companyKey(name));
+    final description = updateAbout ? about : _companyAbout[oldKey];
+    _companyAbout.remove(oldKey);
+    if (description != null) _companyAbout[newKey] = description;
+    if (name != app.companyName) {
+      await renameCompany(roles, name);
+    } else {
+      notifyDataChanged();
+    }
+  }
   final _uuid = const Uuid();
   final _authController = StreamController<UserProfile?>.broadcast();
   final _dataChangeController = StreamController<void>.broadcast();

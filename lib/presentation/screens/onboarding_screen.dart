@@ -3,7 +3,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_colors.dart';
-import '../../core/localization/app_strings.dart';
 import '../../data/repositories/job_repository.dart';
 import '../../utils/language_manager.dart';
 import '../widgets/appliq_logo.dart';
@@ -24,9 +23,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   int _currentPage = 0;
   late final AnimationController _animController;
   late final Animation<double> _floatAnimation;
+  bool get _isEnglish => LanguageManager.systemLanguage == AppLanguage.en;
 
   List<OnboardingData> get _pages {
-    final isEn = LanguageManager.isEnglish;
+    final isEn = _isEnglish;
     return [
       OnboardingData(
         title: isEn ? 'Take Control of Your\nJob Applications' : 'Kendalikan Proses\nLamaran Kerja',
@@ -85,6 +85,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   Widget build(BuildContext context) {
+    final pages = _pages;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final btnBg = isDark ? Colors.white : const Color(0xFF18181B);
     final btnFg = isDark ? const Color(0xFF18181B) : Colors.white;
@@ -123,7 +124,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   ),
                   // Visibility maintainSize keeps header height completely stable across all pages
                   Visibility(
-                    visible: _currentPage < _pages.length - 1,
+                    visible: _currentPage < pages.length - 1,
                     maintainSize: true,
                     maintainAnimation: true,
                     maintainState: true,
@@ -136,7 +137,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       ),
                       child: Text(
-                        LanguageManager.isEnglish ? 'Skip' : 'Lewati',
+                        _isEnglish ? 'Skip' : 'Lewati',
                         style: TextStyle(
                           color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondary,
                           fontWeight: FontWeight.w600,
@@ -153,13 +154,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             Expanded(
               child: PageView.builder(
                 controller: _pageController,
-                itemCount: _pages.length,
+                itemCount: pages.length,
                 onPageChanged: (index) {
                   HapticFeedback.selectionClick();
                   setState(() => _currentPage = index);
                 },
                 itemBuilder: (context, index) {
-                  final page = _pages[index];
+                  final page = pages[index];
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Column(
@@ -213,7 +214,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             ),
 
             // Footer (Monochrome Dots Indicator & Monochrome Action Button)
-            _buildFooter(_pages, isDark, btnBg, btnFg),
+            _buildFooter(pages, isDark, btnBg, btnFg),
           ],
         ),
       ),
@@ -298,7 +299,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    'Applied',
+                    _isEnglish ? 'Applied' : 'Dilamar',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -382,14 +383,14 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.3), width: 0.8),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(CupertinoIcons.checkmark_alt, size: 13, color: Color(0xFF10B981)),
                           SizedBox(width: 4),
                           Text(
-                            'Interview',
-                            style: TextStyle(
+                            _isEnglish ? 'Interview' : 'Wawancara',
+                            style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF10B981),
@@ -407,7 +408,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Rp 22.000.000 - 30.000.000 ${AppStrings.perMonth}',
+                      _isEnglish
+                          ? 'IDR 22–30 million / month'
+                          : 'Rp22–30 juta / bulan',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -415,7 +418,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       ),
                     ),
                     Text(
-                      LanguageManager.isEnglish ? '2h ago' : '2 jam lalu',
+                      _isEnglish ? '2h ago' : '2 jam lalu',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: isDark ? AppColors.textHintDark : AppColors.textHint,
@@ -475,7 +478,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        LanguageManager.isEnglish ? 'Tomorrow, 10:00 AM' : 'Besok, 10:00 WIB',
+                        _isEnglish ? 'Tomorrow, 10:00 AM' : 'Besok, 10:00 WIB',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -491,14 +494,14 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                     color: const Color(0xFFEF4444).withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(100),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       CircleAvatar(radius: 3, backgroundColor: Color(0xFFEF4444)),
                       SizedBox(width: 5),
                       Text(
-                        'User Interview',
-                        style: TextStyle(
+                        _isEnglish ? 'User Interview' : 'Wawancara User',
+                        style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           color: Color(0xFFEF4444),
@@ -511,7 +514,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             ),
             const SizedBox(height: 16),
             Text(
-              'Technical & System Design',
+              _isEnglish ? 'Technical & System Design' : 'Teknis & Desain Sistem',
               style: TextStyle(
                 fontSize: 16.5,
                 fontWeight: FontWeight.w800,
@@ -521,7 +524,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             ),
             const SizedBox(height: 4),
             Text(
-              LanguageManager.isEnglish 
+              _isEnglish
                   ? 'Asia Digital Bank • with Engineering Manager' 
                   : 'Bank Digital Asia • Bersama Engineering Manager',
               style: TextStyle(
@@ -575,11 +578,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         // 3 Key Metric Capsules
         Row(
           children: [
-            Expanded(child: _buildMetricItem('24', AppStrings.statTotal, CupertinoIcons.briefcase_fill, isDark, cardBg, borderColor)),
+            Expanded(child: _buildMetricItem('24', _isEnglish ? 'Applications' : 'Lamaran', CupertinoIcons.briefcase_fill, isDark, cardBg, borderColor)),
             const SizedBox(width: 10),
-            Expanded(child: _buildMetricItem('8', AppStrings.statInterview, CupertinoIcons.chat_bubble_2_fill, isDark, cardBg, borderColor)),
+            Expanded(child: _buildMetricItem('8', _isEnglish ? 'Interviews' : 'Wawancara', CupertinoIcons.chat_bubble_2_fill, isDark, cardBg, borderColor)),
             const SizedBox(width: 10),
-            Expanded(child: _buildMetricItem('3', AppStrings.statOffering, CupertinoIcons.sparkles, isDark, cardBg, borderColor)),
+            Expanded(child: _buildMetricItem('3', _isEnglish ? 'Offers' : 'Tawaran', CupertinoIcons.sparkles, isDark, cardBg, borderColor)),
           ],
         ),
         const SizedBox(height: 14),
@@ -607,7 +610,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    LanguageManager.isEnglish ? 'Conversion Rate' : 'Tingkat Keberhasilan (Conversion)',
+                    _isEnglish ? 'Conversion Rate' : 'Tingkat Keberhasilan',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -654,10 +657,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Applied', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
-                  Text('Screening', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
-                  Text('Interview', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
-                  Text('Offering', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
+                  Text(_isEnglish ? 'Applied' : 'Dilamar', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
+                  Text(_isEnglish ? 'Screening' : 'Seleksi', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
+                  Text(_isEnglish ? 'Interview' : 'Wawancara', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
+                  Text(_isEnglish ? 'Offer' : 'Tawaran', style: TextStyle(fontSize: 10.5, color: isDark ? AppColors.textHintDark : AppColors.textHint)),
                 ],
               ),
             ],
@@ -800,7 +803,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              LanguageManager.isEnglish ? 'Get Started' : 'Mulai',
+                              _isEnglish ? 'Get Started' : 'Mulai',
                               style: TextStyle(
                                 color: btnFg,
                                 fontWeight: FontWeight.bold,

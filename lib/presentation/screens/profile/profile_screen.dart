@@ -33,7 +33,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   UserProfile? _profile;
   bool _isLoading = true;
   bool _notificationsEnabled = true;
-  String _selectedLanguage = 'Bahasa Indonesia';
   bool _hapticFeedbackEnabled = true;
 
   @override
@@ -53,8 +52,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) {
       setState(() {
         _notificationsEnabled = effectiveEnabled;
-        _selectedLanguage =
-            prefs.getString('app_language') ?? 'Bahasa Indonesia';
         _hapticFeedbackEnabled = prefs.getBool('general_haptic') ?? true;
       });
     }
@@ -152,7 +149,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'name': 'Bahasa Indonesia',
         'code': 'id',
         'subtitle': AppStrings.languageIdSubtitle,
-        'badge': LanguageManager.isIndonesian ? 'Aktif' : 'Default',
+        'badge': LanguageManager.isIndonesian ? 'Aktif' : 'Indonesian',
         'icon': '🇮🇩',
         'locked': false,
       },
@@ -254,8 +251,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     if (lang['code'] == 'ko') targetLang = AppLanguage.ko;
 
                     await LanguageManager.setLanguage(targetLang);
-                    setState(() => _selectedLanguage = lang['name'] as String);
-                    if (mounted) Navigator.pop(context);
+                    if (context.mounted) Navigator.pop(context);
                   },
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
@@ -1383,7 +1379,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 iconColor: AppColors.pastelMint,
                                 title: AppStrings.languageSetting,
                                 isDark: isDark,
-                                subtitle: _selectedLanguage,
+                                subtitle: LanguageManager.currentName,
                                 showChevron: true,
                                 onTap: () {
                                   _triggerHaptic();

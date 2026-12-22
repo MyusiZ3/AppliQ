@@ -1,3 +1,5 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,50 +11,45 @@ enum AppLanguage {
 }
 
 class LanguageManager {
-  static final ValueNotifier<AppLanguage> notifier = ValueNotifier(AppLanguage.id);
+  static final ValueNotifier<AppLanguage> notifier = ValueNotifier(systemLanguage);
+
+  static AppLanguage get systemLanguage {
+    final code = PlatformDispatcher.instance.locale.languageCode;
+    return code == 'id' || code == 'in' ? AppLanguage.id : AppLanguage.en;
+  }
+
+  static String get currentName => _languageName(current);
+
+  static String _languageName(AppLanguage language) => switch (language) {
+        AppLanguage.id => 'Bahasa Indonesia',
+        AppLanguage.en => 'English',
+        AppLanguage.ja => '日本語',
+        AppLanguage.ko => '한국어',
+      };
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final savedCode = prefs.getString('app_language_code');
-    if (savedCode != null) {
-      switch (savedCode) {
-        case 'en':
-          notifier.value = AppLanguage.en;
-          break;
-        case 'ja':
-          notifier.value = AppLanguage.ja;
-          break;
-        case 'ko':
-          notifier.value = AppLanguage.ko;
-          break;
-        case 'id':
-        default:
-          notifier.value = AppLanguage.id;
-          break;
-      }
-    } else {
-      // Check legacy 'app_language' string
-      final legacy = prefs.getString('app_language');
-      if (legacy == 'English') {
-        notifier.value = AppLanguage.en;
-      } else if (legacy == 'Japanese' || legacy == '日本語') {
-        notifier.value = AppLanguage.ja;
-      } else if (legacy == 'Korean' || legacy == '한국어') {
-        notifier.value = AppLanguage.ko;
-      } else {
-        notifier.value = AppLanguage.id;
-      }
-    }
+    final legacy = prefs.getString('app_language');
+    notifier.value = switch (savedCode) {
+      'id' => AppLanguage.id,
+      'en' => AppLanguage.en,
+      'ja' => AppLanguage.ja,
+      'ko' => AppLanguage.ko,
+      _ => switch (legacy) {
+          'Bahasa Indonesia' => AppLanguage.id,
+          'English' => AppLanguage.en,
+          'Japanese' || '日本語' => AppLanguage.ja,
+          'Korean' || '한국어' => AppLanguage.ko,
+          _ => systemLanguage,
+        },
+    };
   }
 
   static Future<void> setLanguage(AppLanguage language) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('app_language_code', language.name);
-    String legacyName = 'Bahasa Indonesia';
-    if (language == AppLanguage.en) legacyName = 'English';
-    if (language == AppLanguage.ja) legacyName = '日本語';
-    if (language == AppLanguage.ko) legacyName = '한국어';
-    await prefs.setString('app_language', legacyName);
+    await prefs.setString('app_language', _languageName(language));
     notifier.value = language;
   }
 

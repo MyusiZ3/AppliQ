@@ -139,13 +139,32 @@ Copyright (C) 2026 Muhamad Sidik ([@MyusiZ3](https://github.com/MyusiZ3)).
 
 ### Android release signing
 
-Keep the release keystore outside the repository. Set `storeFile`, `storePassword`,
-`keyAlias`, and `keyPassword` in the ignored `android/key.properties` file.
-Use forward slashes in the keystore path on Windows. Add the approved
-certificate's SHA-256 fingerprint as `certificateSha256` in the same file.
-The `APPLIQ_RELEASE_CERT_SHA256` environment variable takes precedence
-when set. `deploy_app.ps1` uses Android SDK Build Tools to verify the signed
-APK before publishing it.
+AppliQ uses Android APK signing rotation for direct downloads. Android 13
+and newer use the new release certificate. Android 12L and older continue
+using the certificate from v2.1.3. The application ID stays `com.arch.appliq`.
 
-Compare the approved certificate with the APK already distributed to users.
-Changing the signing identity affects in-place updates to existing installations.
+Keep both keystores outside the repository. Configure the ignored files under
+`android/` with one `name=value` per line and forward slashes in file paths.
+
+| File | Entries |
+| --- | --- |
+| `key.properties` | Legacy `storeFile`, `storePassword`, `keyAlias`, `keyPassword`, and `certificateSha256` |
+| `rotation.properties` | Release `storeFile`, `storePassword`, `keyAlias`, `keyPassword`, `certificateSha256`, and `lineageFile` |
+
+Back up both keystores, their credentials, and the lineage file in private
+storage. Keep the same lineage for future releases. Create it once with
+`apksigner rotate --out <lineage> --old-signer --ks <legacy-keystore> --new-signer --ks <release-keystore>`.
+Without password flags, the tool prompts for passwords.
+
+Run `./deploy_app.ps1 -Bump patch` in PowerShell for the first rotated
+release. Android SDK Build Tools 33.0.1 or newer are required. If
+`APPLIQ_RELEASE_CERT_SHA256` is set, it must match the new certificate.
+The script builds an APK, signs it using both keys and the lineage, then
+checks the expected certificate on each Android range before publishing.
+The versioned APK and `app-release-rotated.apk` are the rotated outputs.
+
+Register the new certificate's SHA-1 with the Android OAuth client for
+`com.arch.appliq` and keep the legacy registration for older devices.
+For a manual update check, install the versioned APK over v2.1.3 on an
+Android 13+ device and an older supported device. Check that local data
+remains available and Google Sign-In works on both.

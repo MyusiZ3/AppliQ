@@ -8,22 +8,57 @@ param(
     [switch]$ForceBuild
 )
 
-$signingProperties = 'android/key.properties'
-if (!(Test-Path -LiteralPath $signingProperties -PathType Leaf)) {
-    throw 'Configure Android release signing in android/key.properties.'
+function Read-AppliQSigningConfig {
+    param([string]$ConfigPath)
+
+    if (!(Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        throw "Missing signing configuration: $ConfigPath"
+    }
+
+    $config = @{}
+    foreach ($line in Get-Content -LiteralPath $ConfigPath -ErrorAction Stop) {
+        if ($line -match '^\s*(?:#|!|$)') { continue }
+        if ($line -notmatch '^\s*([A-Za-z][A-Za-z0-9]*)\s*=(.*)$') {
+            throw "Invalid signing configuration in $ConfigPath. Use name=value and forward slashes in paths."
+        }
+        $name, $value = $Matches[1], $Matches[2]
+        if ($config.ContainsKey($name)) { throw "Duplicate $name in $ConfigPath." }
+        $config[$name] = $value
+    }
+
+    foreach ($name in @('storeFile', 'storePassword', 'keyAlias', 'keyPassword', 'certificateSha256')) {
+        if ([string]::IsNullOrWhiteSpace($config[$name])) { throw "Missing $name in $ConfigPath." }
+    }
+    $config.certificateSha256 = ($config.certificateSha256 -replace '[:\s]', '').ToLowerInvariant()
+    if ($config.certificateSha256 -notmatch '^[0-9a-f]{64}$') {
+        throw "Invalid certificateSha256 in $ConfigPath."
+    }
+
+    $configDirectory = Split-Path -Parent (Resolve-Path -LiteralPath $ConfigPath).Path
+    foreach ($name in @('storeFile', 'lineageFile')) {
+        if (!$config.ContainsKey($name)) { continue }
+        $path = $config[$name]
+        if (![IO.Path]::IsPathRooted($path)) { $path = Join-Path $configDirectory $path }
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "File for $name in $ConfigPath is missing." }
+        $config[$name] = (Resolve-Path -LiteralPath $path).Path
+    }
+
+    return $config
 }
 
-$approvedFingerprint = $env:APPLIQ_RELEASE_CERT_SHA256
-if ([string]::IsNullOrWhiteSpace($approvedFingerprint)) {
-    $fingerprintPattern = '^\s*certificateSha256\s*=\s*([0-9a-fA-F:\s]+)$'
-    $fingerprintEntry = @(Select-String -LiteralPath $signingProperties -CaseSensitive -Pattern $fingerprintPattern)
-    if ($fingerprintEntry.Count -eq 1) {
-        $approvedFingerprint = $fingerprintEntry[0].Matches[0].Groups[1].Value
+$legacySigning = Read-AppliQSigningConfig 'android/key.properties'
+$releaseSigning = Read-AppliQSigningConfig 'android/rotation.properties'
+if (!$releaseSigning.lineageFile) { throw 'Set lineageFile in android/rotation.properties.' }
+
+$expectedReleaseSigner = $releaseSigning.certificateSha256
+if (![string]::IsNullOrWhiteSpace($env:APPLIQ_RELEASE_CERT_SHA256)) {
+    $approvedOverride = ($env:APPLIQ_RELEASE_CERT_SHA256 -replace '[:\s]', '').ToLowerInvariant()
+    if ($approvedOverride -ne $expectedReleaseSigner) {
+        throw 'APPLIQ_RELEASE_CERT_SHA256 must match the new certificate in android/rotation.properties. Clear any old override.'
     }
 }
-$expectedSigner = ($approvedFingerprint -replace '[:\s]', '').ToLowerInvariant()
-if ($expectedSigner -notmatch '^[0-9a-f]{64}$') {
-    throw 'Set certificateSha256 in android/key.properties or APPLIQ_RELEASE_CERT_SHA256 to the approved release certificate fingerprint.'
+if ($legacySigning.certificateSha256 -eq $expectedReleaseSigner) {
+    throw 'Signing rotation requires a release certificate different from the legacy certificate.'
 }
 
 $apkSigner = Get-Command apksigner -CommandType Application -ErrorAction SilentlyContinue |
@@ -33,13 +68,55 @@ if (!$apkSigner) {
     if (!$sdkRoot) { $sdkRoot = $env:ANDROID_SDK_ROOT }
     if (!$sdkRoot) { $sdkRoot = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
     $apkSigner = Get-ChildItem -LiteralPath (Join-Path $sdkRoot 'build-tools') -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' -and [version]$_.Name -ge [version]'33.0.1' } |
         Sort-Object { [version]$_.Name } -Descending |
         ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } |
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
         Select-Object -First 1
 }
-if (!$apkSigner) { throw 'Android SDK Build Tools apksigner is required.' }
+if (!$apkSigner) { throw 'Android SDK Build Tools 33.0.1 or later is required for signing rotation.' }
+
+function Assert-AppliQApkSigner {
+    param(
+        [string]$ApkPath,
+        [string]$ExpectedFingerprint,
+        [int]$MinSdk,
+        [int]$MaxSdk
+    )
+
+    $verifyArgs = @('verify', '--print-certs')
+    if ($MinSdk) { $verifyArgs += @('--min-sdk-version', "$MinSdk") }
+    if ($MaxSdk) { $verifyArgs += @('--max-sdk-version', "$MaxSdk") }
+    $signatureInfo = & $apkSigner @verifyArgs $ApkPath
+    if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+
+    # Some Build Tools show both v3 and v3.1 certificates even when the
+    # requested SDK range starts at 33. Use each signer's advertised range.
+    $rangePattern = '^\s*Signer \(minSdkVersion=(\d+)(?: \(dev release=true\))?,\s*maxSdkVersion=(\d+)\):?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
+    $schemePattern = '^\s*(?:(V[1-4](?:\.\d+)?)\s+)?Signer(?:\s+#\d+)?:?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
+    $fingerprints = @(
+        foreach ($line in $signatureInfo) {
+            if ($line -match $rangePattern) {
+                $signerMin = [int]$Matches[1]
+                $signerMax = [int]$Matches[2]
+                if ((!$MaxSdk -or $signerMin -le $MaxSdk) -and
+                    (!$MinSdk -or $signerMax -ge $MinSdk)) {
+                    $Matches[3].ToLowerInvariant()
+                }
+            } elseif ($line -match $schemePattern) {
+                $scheme = $Matches[1]
+                if (($MinSdk -ge 33 -and $scheme -eq 'V3.1') -or
+                    ($MinSdk -lt 33 -and $scheme -ne 'V3.1')) {
+                    $Matches[2].ToLowerInvariant()
+                }
+            }
+        }
+    )
+    $fingerprints = @($fingerprints | Sort-Object -Unique)
+    if ($fingerprints.Count -ne 1 -or $fingerprints[0] -ne $ExpectedFingerprint) {
+        throw 'APK does not use the approved certificate for the requested SDK range.'
+    }
+}
 
 Write-Host "--- Memulai proses Auto-Deploy AppliQ ---" -ForegroundColor Cyan
 
@@ -73,6 +150,11 @@ if (-not $Bump) {
         elseif ($choice -eq "2") { $Bump = "minor" }
         elseif ($choice -eq "3") { $Bump = "major" }
     }
+}
+
+# Build 9 was signed only with the legacy certificate.
+if ($buildNumber -le 9 -and (!$Bump -or $Bump -eq 'none')) {
+    throw 'Choose a version bump for the first release with signing rotation.'
 }
 
 if ($Bump -and $Bump -ne "none") {
@@ -146,21 +228,48 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $apkPath -PathType Leaf)) {
     throw 'Release APK build failed.'
 }
 
-$signatureInfo = & $apkSigner verify --print-certs $apkPath
-if ($LASTEXITCODE -ne 0) { throw 'Release APK signature verification failed.' }
-# Build Tools may list signers per APK signature scheme or as numbered signers.
-# Deduplicate the certificate when multiple schemes use the same signing key.
-$signerDigestPattern = '^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+#\d+)?:?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
-$apkSigners = @(
-    $signatureInfo | ForEach-Object {
-        if ($_ -match $signerDigestPattern) {
-            $Matches[1].ToLowerInvariant()
-        }
-    } | Sort-Object -Unique
-)
-if ($apkSigners.Count -ne 1 -or $apkSigners[0] -ne $expectedSigner) {
-    throw 'Release APK must have exactly the approved signing certificate.'
+$rotatedApkPath = Join-Path (Split-Path -Parent $apkPath) 'app-release-rotated.apk'
+$credentialPrefix = 'APPLIQ_SIGN_' + [Guid]::NewGuid().ToString('N')
+$legacyStoreEnv = $credentialPrefix + '_OLD_STORE'
+$legacyKeyEnv = $credentialPrefix + '_OLD_KEY'
+$releaseStoreEnv = $credentialPrefix + '_NEW_STORE'
+$releaseKeyEnv = $credentialPrefix + '_NEW_KEY'
+
+try {
+    Assert-AppliQApkSigner -ApkPath $apkPath -ExpectedFingerprint $legacySigning.certificateSha256
+    [Environment]::SetEnvironmentVariable($legacyStoreEnv, $legacySigning.storePassword)
+    [Environment]::SetEnvironmentVariable($legacyKeyEnv, $legacySigning.keyPassword)
+    [Environment]::SetEnvironmentVariable($releaseStoreEnv, $releaseSigning.storePassword)
+    [Environment]::SetEnvironmentVariable($releaseKeyEnv, $releaseSigning.keyPassword)
+
+    $signArgs = @(
+        'sign',
+        '--ks', $legacySigning.storeFile,
+        '--ks-key-alias', $legacySigning.keyAlias,
+        '--ks-pass', "env:$legacyStoreEnv",
+        '--key-pass', "env:$legacyKeyEnv",
+        '--next-signer',
+        '--ks', $releaseSigning.storeFile,
+        '--ks-key-alias', $releaseSigning.keyAlias,
+        '--ks-pass', "env:$releaseStoreEnv",
+        '--key-pass', "env:$releaseKeyEnv",
+        '--lineage', $releaseSigning.lineageFile,
+        '--rotation-min-sdk-version', '33',
+        '--v4-signing-enabled', 'false',
+        '--out', $rotatedApkPath,
+        $apkPath
+    )
+    & $apkSigner @signArgs
+    if ($LASTEXITCODE -ne 0) { throw 'APK signing rotation failed.' }
+} finally {
+    foreach ($name in @($legacyStoreEnv, $legacyKeyEnv, $releaseStoreEnv, $releaseKeyEnv)) {
+        [Environment]::SetEnvironmentVariable($name, $null)
+    }
 }
+
+# Verify the certificate selected by each Android platform range.
+Assert-AppliQApkSigner -ApkPath $rotatedApkPath -ExpectedFingerprint $legacySigning.certificateSha256 -MaxSdk 32
+Assert-AppliQApkSigner -ApkPath $rotatedApkPath -ExpectedFingerprint $expectedReleaseSigner -MinSdk 33
 
 # 3. Bersihkan Folder Public (Jangan masukkan file apk/bin agar deploy tidak terblokir)
 Write-Host "--- Membersihkan file lama di folder public ---" -ForegroundColor Yellow
@@ -170,14 +279,10 @@ Remove-Item "public\AppliQ_*.bin" -ErrorAction SilentlyContinue
 Remove-Item "public\*.apk" -ErrorAction SilentlyContinue
 Remove-Item "public\app.bin" -ErrorAction SilentlyContinue
 
-$apkSource = "build\app\outputs\flutter-apk\app-release.apk"
 $namedApkName = "AppliQ-v$versionName-release.apk"
-$namedApkPath = "build\app\outputs\flutter-apk\$namedApkName"
-
-if (Test-Path $apkSource) {
-    Copy-Item -Path $apkSource -Destination $namedApkPath -Force
-    Write-Host "[OK] Menyiapkan paket rilis bernama: $namedApkName" -ForegroundColor Green
-}
+$namedApkPath = Join-Path (Split-Path -Parent $apkPath) $namedApkName
+Copy-Item -LiteralPath $rotatedApkPath -Destination $namedApkPath -Force -ErrorAction Stop
+Write-Host "[OK] Menyiapkan paket rilis bernama: $namedApkName" -ForegroundColor Green
 
 # 4. Sinkronisasi Versi di Landing Page (public\index.html)
 Write-Host "--- Sinkronisasi Versi di Landing Page ---" -ForegroundColor Yellow

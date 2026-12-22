@@ -145,33 +145,15 @@ class SupabaseJobRepository implements JobRepository {
 
   @override
   Future<void> deleteAccount() async {
-    final user = _supabase.auth.currentUser;
-    if (user != null) {
-      try {
-        // Coba panggil RPC SECURITY DEFINER delete_current_user untuk menghapus user dari auth.users
-        // yang secara otomatis cascade ke public.profiles dan data turunan lainnya
-        await _supabase.rpc('delete_current_user');
-      } catch (e) {
-        debugPrint('delete_current_user RPC not available, using fallback deletion: $e');
-        try {
-          await _supabase.from('user_resumes').delete().eq('user_id', user.id);
-          await _supabase.from('application_logs').delete().eq('user_id', user.id);
-          await _supabase.from('job_applications').delete().eq('user_id', user.id);
-          await _supabase.from('profiles').delete().eq('id', user.id);
-        } catch (innerError) {
-          debugPrint('Error during manual account deletion fallback: $innerError');
-        }
-      }
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null) {
+      throw StateError('An authenticated account is required for deletion.');
     }
-    _cachedApplications = null;
-    _cachedResume = null;
-    _cachedLogs.clear();
-    _cachedAllLogs = null;
-    _cachedStats = null;
-    _inFlightApplications = null;
-    _inFlightAllLogs = null;
-    _inFlightProfile = null;
-    await signOut();
+
+    // A failed RPC must surface to the UI. Client-side table deletes cannot
+    // confirm that the authentication identity was removed.
+    await _supabase.rpc('delete_current_user');
+    await _signOut(userId);
   }
 
   @override
@@ -216,19 +198,23 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
-  Future<void> signOut() async {
+  Future<void> signOut() => _signOut(_supabase.auth.currentUser?.id);
+
+  Future<void> _signOut(String? userId) async {
     _cachedApplications = null;
     _cachedProfile = null;
     _cachedResume = null;
     _cachedLogs.clear();
     _cachedAllLogs = null;
     _cachedStats = null;
+    _inFlightApplications = null;
+    _inFlightAllLogs = null;
+    _inFlightProfile = null;
     try {
       final googleSignIn = GoogleSignIn();
       await googleSignIn.signOut();
       await googleSignIn.disconnect();
     } catch (_) {}
-    final userId = _supabase.auth.currentUser?.id;
     if (userId != null) {
       await LocalCacheService.clearUserCache(userId);
     }

@@ -494,6 +494,9 @@ BEGIN
   DELETE FROM public.job_applications WHERE user_id = v_uid;
   DELETE FROM public.profiles WHERE id = v_uid;
   DELETE FROM auth.users WHERE id = v_uid;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Authenticated account no longer exists';
+  END IF;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth, pg_temp;
 

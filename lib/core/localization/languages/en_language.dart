@@ -337,6 +337,15 @@ class EnLanguage implements BaseLanguage {
 
   @override
   String get companyAboutTooLong => 'Use up to 2,000 characters.';
+
+  @override
+  String get companyAboutNewHelp => 'An existing company description can be updated in Edit Company.';
+
+  @override
+  String get companyAboutAlreadyExists => 'Application saved. The company’s existing description was kept.';
+
+  @override
+  String get companyAboutSaveError => 'Application saved. The company description could not be saved. Open Edit Company to try again.';
   @override
   String get companyNameHint => 'e.g. Google, Apple, Microsoft';
   @override

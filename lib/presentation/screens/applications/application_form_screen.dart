@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_enums.dart';
 import '../../../core/localization/app_strings.dart';
+import '../../../core/utils/job_description_parser.dart';
 import '../../../data/models/job_application.dart';
 import '../../../data/models/user_resume.dart';
 import '../../../data/repositories/job_repository.dart';
@@ -41,6 +42,9 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   final _formKey = GlobalKey<FormState>();
 
   late TextEditingController _companyController;
+  final _companyAboutController = TextEditingController();
+  String? _autofilledAbout;
+  String? _autofilledAboutCompany;
   late TextEditingController _positionController;
   late TextEditingController _locationController;
   late TextEditingController _portalCustomController;
@@ -205,6 +209,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     final idFormat = NumberFormat.decimalPattern('id');
     _companyController = TextEditingController(
         text: app?.companyName ?? widget.prefilledCompany ?? '');
+    _companyController.addListener(_clearMismatchedCompanyAbout);
     _positionController = TextEditingController(text: app?.positionTitle ?? '');
     _locationController = TextEditingController(text: app?.location ?? '');
     _portalCustomController =
@@ -255,11 +260,16 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     final company = draft['company'] as String? ?? '';
     final position = draft['position'] as String? ?? '';
 
-    if (company.isNotEmpty || position.isNotEmpty) {
+    final companyAbout = draft['companyAbout'] as String? ?? '';
+    if (company.isNotEmpty || position.isNotEmpty || companyAbout.isNotEmpty) {
       setState(() {
         _hasDraft = true;
         if (_companyController.text.isEmpty) {
           _companyController.text = company;
+        }
+        if (_companyAboutController.text.isEmpty &&
+            companyKey(_companyController.text) == companyKey(company)) {
+          _companyAboutController.text = companyAbout;
         }
         if (_positionController.text.isEmpty) {
           _positionController.text = position;
@@ -341,6 +351,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       await LocalCacheService.clearFormDraft();
       setState(() {
         _companyController.clear();
+        _companyAboutController.clear();
         _positionController.clear();
         _locationController.clear();
         _urlController.clear();
@@ -398,9 +409,11 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     if (!_isSaved &&
         widget.applicationToEdit == null &&
         (_companyController.text.trim().isNotEmpty ||
-            _positionController.text.trim().isNotEmpty)) {
+            _positionController.text.trim().isNotEmpty ||
+            _companyAboutController.text.trim().isNotEmpty)) {
       LocalCacheService.saveFormDraft({
         'company': _companyController.text,
+        'companyAbout': _companyAboutController.text,
         'position': _positionController.text,
         'location': _locationController.text,
         'portal': _jobPortal.index,
@@ -415,6 +428,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       });
     }
     _companyController.dispose();
+    _companyAboutController.dispose();
     _positionController.dispose();
     _locationController.dispose();
     _portalCustomController.dispose();
@@ -446,6 +460,18 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     }
   }
 
+  void _clearMismatchedCompanyAbout() {
+    final sourceCompany = _autofilledAboutCompany;
+    if (sourceCompany == null || sourceCompany == companyKey(_companyController.text)) {
+      return;
+    }
+    if (_companyAboutController.text == _autofilledAbout) {
+      _companyAboutController.clear();
+    }
+    _autofilledAbout = null;
+    _autofilledAboutCompany = null;
+  }
+
   Future<void> _openSmartParser() async {
     HapticFeedback.lightImpact();
     final parsed = await JobDescriptionParserSheet.show(
@@ -458,8 +484,21 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     if (parsed == null || !mounted) return;
 
     setState(() {
-      if (parsed.companyName != null && parsed.companyName!.isNotEmpty) {
-        _companyController.text = parsed.companyName!;
+      final parsedCompany = parsed.companyName;
+      final about = _companyAboutController.text;
+      final hasManualAbout = about.trim().isNotEmpty && about != _autofilledAbout;
+      if (parsedCompany != null && parsedCompany.isNotEmpty &&
+          (!hasManualAbout || _companyController.text.trim().isEmpty)) {
+        _companyController.text = parsedCompany;
+      }
+      final parsedAbout = parsed.companyAbout;
+      if (widget.applicationToEdit == null &&
+          parsedAbout != null &&
+          _companyAboutController.text.trim().isEmpty) {
+        _companyAboutController.text = parsedAbout;
+        _autofilledAbout = parsedAbout;
+        final key = companyKey(_companyController.text);
+        _autofilledAboutCompany = key.isEmpty ? null : key;
       }
       if (parsed.positionTitle != null && parsed.positionTitle!.isNotEmpty) {
         _positionController.text = parsed.positionTitle!;
@@ -682,10 +721,23 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           UIHelper.showSuccessSnackBar(context, AppStrings.successUpdated);
         }
       } else {
+        final companyAbout = _companyAboutController.text.trim();
         final created = await widget.repository.createApplication(application);
         _isSaved = true;
         await LocalCacheService.clearFormDraft();
         final logo = _companyLogo;
+        String? aboutNotice;
+        if (companyAbout.isNotEmpty) {
+          try {
+            final saved = await widget.repository.setCompanyAboutIfEmpty(
+              created,
+              companyAbout,
+            );
+            if (!saved) aboutNotice = AppStrings.companyAboutAlreadyExists;
+          } catch (_) {
+            aboutNotice = AppStrings.companyAboutSaveError;
+          }
+        }
         var logoFailed = false;
         if (logo != null) {
           try {
@@ -701,10 +753,14 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           }
         }
         if (mounted) {
-          if (logoFailed) {
-            UIHelper.showInfoSnackBar(context, LanguageManager.isIndonesian
-                ? 'Lamaran tersimpan. Logo gagal diunggah. Kamu bisa menambahkannya lewat Edit perusahaan.'
-                : 'Application saved. The logo upload failed. You can add it from Edit company.');
+          if (logoFailed || aboutNotice != null) {
+            UIHelper.showInfoSnackBar(context, [
+              if (aboutNotice != null) aboutNotice,
+              if (logoFailed)
+                LanguageManager.isIndonesian
+                    ? 'Lamaran tersimpan. Logo gagal diunggah. Kamu bisa menambahkannya lewat Edit perusahaan.'
+                    : 'Application saved. The logo upload failed. You can add it from Edit company.',
+            ].join('\n'));
           } else {
             UIHelper.showSuccessSnackBar(context, AppStrings.successSaved);
           }
@@ -771,6 +827,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         if (widget.applicationToEdit == null) {
           await LocalCacheService.saveFormDraft({
             'company': _companyController.text,
+            'companyAbout': _companyAboutController.text,
             'position': _positionController.text,
             'location': _locationController.text,
             'portal': _jobPortal.index,
@@ -1022,6 +1079,23 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                     if (!isEditing) ...[
                       const SizedBox(height: 8),
                       _buildCompanyLogo(),
+                      const SizedBox(height: 14),
+                      _buildTextField(
+                        controller: _companyAboutController,
+                        label: AppStrings.aboutCompany,
+                        hint: AppStrings.companyAboutHint,
+                        icon: CupertinoIcons.building_2_fill,
+                        isDark: isDark,
+                        maxLines: 3,
+                        maxLength: JobDescriptionParser.maxCompanyAboutLength,
+                        validator: (value) => (value?.trim().runes.length ?? 0) >
+                                JobDescriptionParser.maxCompanyAboutLength
+                            ? AppStrings.companyAboutTooLong
+                            : null,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(AppStrings.companyAboutNewHelp,
+                          style: Theme.of(context).textTheme.bodySmall),
                     ],
                     const SizedBox(height: 14),
                     _buildHistoryField(
@@ -2071,6 +2145,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     TextInputType? keyboardType,
     TextInputAction? textInputAction,
     int maxLines = 1,
+    int? maxLength,
   }) {
     final isMulti = maxLines > 1;
     final effectiveKeyboardType = keyboardType ??
@@ -2090,6 +2165,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           keyboardType: effectiveKeyboardType,
           textInputAction: effectiveAction,
           maxLines: maxLines,
+          maxLength: maxLength,
           style: TextStyle(
             color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimary,
             fontSize: 14,

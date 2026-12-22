@@ -501,6 +501,14 @@ class _JobDescriptionParserSheetState extends State<JobDescriptionParserSheet> {
                               isMonochrome: isMonochrome,
                               primaryColor: primaryColor,
                             ),
+                          if (_preview!.companyAbout != null)
+                            _buildPreviewChip(
+                              icon: CupertinoIcons.building_2_fill,
+                              label: AppStrings.aboutCompany,
+                              isDark: isDark,
+                              isMonochrome: isMonochrome,
+                              primaryColor: primaryColor,
+                            ),
                           if (_preview!.notes != null)
                             _buildPreviewChip(
                                 icon: CupertinoIcons.doc_text,

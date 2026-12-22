@@ -21,6 +21,7 @@ abstract class JobRepository {
   });
   Future<void> renameCompany(List<JobApplication> roles,String name);
   Future<String?> getCompanyAbout(JobApplication application);
+  Future<bool> setCompanyAboutIfEmpty(JobApplication application, String about);
   Future<void> editCompany(
     List<JobApplication> roles,
     String name, {

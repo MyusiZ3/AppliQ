@@ -17,6 +17,16 @@ class MockJobRepository implements JobRepository {
       _companyAbout[(application.userId, companyKey(application.companyName))];
 
   @override
+  Future<bool> setCompanyAboutIfEmpty(JobApplication application, String about) async {
+    final key = (application.userId, companyKey(application.companyName));
+    final existing = _companyAbout[key];
+    if (existing != null) return existing == about;
+    _companyAbout[key] = about;
+    notifyDataChanged();
+    return true;
+  }
+
+  @override
   Future<void> editCompany(
     List<JobApplication> roles,
     String name, {

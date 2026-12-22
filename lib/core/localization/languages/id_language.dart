@@ -337,6 +337,15 @@ class IdLanguage implements BaseLanguage {
 
   @override
   String get companyAboutTooLong => 'Deskripsi maksimal 2.000 karakter.';
+
+  @override
+  String get companyAboutNewHelp => 'Deskripsi yang sudah ada bisa diubah lewat Edit Perusahaan.';
+
+  @override
+  String get companyAboutAlreadyExists => 'Lamaran tersimpan. Deskripsi perusahaan yang sudah ada tetap digunakan.';
+
+  @override
+  String get companyAboutSaveError => 'Lamaran tersimpan. Deskripsi perusahaan gagal disimpan. Coba lagi lewat Edit Perusahaan.';
   @override
   String get companyNameHint => 'e.g. GoTo, Shopee, BCA, Telkom';
   @override

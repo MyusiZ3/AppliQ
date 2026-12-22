@@ -451,6 +451,34 @@ class SupabaseJobRepository implements JobRepository {
   }
 
   @override
+  Future<bool> setCompanyAboutIfEmpty(JobApplication application, String about) async {
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null || userId != application.userId) {
+      throw StateError('Account changed');
+    }
+    final row = await _supabase
+        .from('job_applications')
+        .select('company_id')
+        .eq('id', application.id)
+        .eq('user_id', userId)
+        .single();
+    final companyId = row['company_id'] as String;
+    final updated = await _supabase
+        .from('company_profiles')
+        .update({'about': about})
+        .eq('id', companyId)
+        .eq('user_id', userId)
+        .isFilter('about', null)
+        .select('id')
+        .maybeSingle();
+    if (updated != null) {
+      notifyDataChanged();
+      return true;
+    }
+    return await getCompanyAbout(application) == about;
+  }
+
+  @override
   Future<void> renameCompany(List<JobApplication> roles, String name) =>
       editCompany(roles, name, about: null, updateAbout: false);
 

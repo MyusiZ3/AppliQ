@@ -338,6 +338,15 @@ class JaLanguage implements BaseLanguage {
 
   @override
   String get companyAboutTooLong => '2,000文字以内で入力してください。';
+
+  @override
+  String get companyAboutNewHelp => '登録済みの概要は「企業を編集」から変更できます。';
+
+  @override
+  String get companyAboutAlreadyExists => '応募を保存しました。登録済みの企業概要が使われます。';
+
+  @override
+  String get companyAboutSaveError => '応募を保存しました。企業概要は保存できませんでした。「企業を編集」から再試行してください。';
   @override
   String get companyNameHint => '例: Google, Sony, トヨタ';
   @override

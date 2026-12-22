@@ -2,6 +2,7 @@ import '../constants/app_enums.dart';
 
 class ParsedJobDescription {
   final String? companyName;
+  final String? companyAbout;
   final String? positionTitle;
   final String? location;
   final WorkSystem? workSystem;
@@ -14,6 +15,7 @@ class ParsedJobDescription {
 
   const ParsedJobDescription({
     this.companyName,
+    this.companyAbout,
     this.positionTitle,
     this.location,
     this.workSystem,
@@ -28,6 +30,7 @@ class ParsedJobDescription {
   int get detectedFieldCount {
     int count = 0;
     if (companyName != null && companyName!.isNotEmpty) count++;
+    if (companyAbout != null && companyAbout!.isNotEmpty) count++;
     if (positionTitle != null && positionTitle!.isNotEmpty) count++;
     if (location != null && location!.isNotEmpty) count++;
     if (workSystem != null) count++;
@@ -154,7 +157,9 @@ class JobDescriptionParser {
     }
 
     final text = rawText.trim().replaceAll('\u00a0', ' ').replaceAll('：', ':');
-    final lines = text
+    final companySection = _extractCompanySection(text);
+    final jobText = companySection.textWithoutAbout;
+    final lines = jobText
         .split(RegExp(r'[\r\n|•]+'))
         .map((line) => line
             .trim()
@@ -170,15 +175,15 @@ class JobDescriptionParser {
         .where((l) => !l.startsWith('http'))
         .toList();
     final info = header.join('\n');
-    final jobUrl = _extractUrl(text);
-    final jobPortal = _detectJobPortal(text, jobUrl);
+    final jobUrl = _extractUrl(jobText);
+    final jobPortal = _detectJobPortal(jobText, jobUrl);
     final workSystem = _detectWorkSystem(_label(
             header, r'work (?:system|mode|style|arrangement)|sistem kerja') ??
         info);
     final employmentType = _detectEmploymentType(_label(header,
             r'tipe(?: pekerjaan)?|jenis pekerjaan|employment type|job type') ??
         info);
-    final salary = _extractSalary(text);
+    final salary = _extractSalary(jobText);
     final pair = _matchLine(
         header.take(5).where((line) => !RegExp(
                 r'^(?:based|berlokasi|penempatan|lokasi|apply|kirim|silakan|join)\b',
@@ -213,10 +218,11 @@ class JobDescriptionParser {
             '')
         .trim();
     final notes = _extractNotes(
-        text.split(RegExp(r'\r?\n')).map((s) => s.trim()).toList());
+        jobText.split(RegExp(r'\r?\n')).map((s) => s.trim()).toList());
 
     return ParsedJobDescription(
       companyName: companyName,
+      companyAbout: companySection.about,
       positionTitle: positionTitle,
       location: location?.isEmpty == true ? null : location,
       workSystem: workSystem,
@@ -226,6 +232,61 @@ class JobDescriptionParser {
       salaryExpectation: salary,
       notes: notes,
     );
+  }
+
+  static const maxCompanyAboutLength = 2000;
+
+  static final _companyHeading = RegExp(
+    r'^\s*(?:about (?:us|(?:the )?company|(?:the )?employer)|company (?:overview|profile|description)|tentang (?:perusahaan|kami)|profil perusahaan|sekilas perusahaan)(?:\s*[:–—-]\s*(.*))?$',
+    caseSensitive: false,
+  );
+
+  static final _nextCompanySection = RegExp(
+    r'^(?:(?:job title|role|position|company(?: name)?|employment type|work mode|location|lokasi|posisi|gaji|salary)\s*[:=]|what (?:you.ll do|we offer)|how to apply|apply now|cara melamar|kirim cv|about the (?:team|job|role)|equal opportunity|similar jobs|lowongan serupa)',
+    caseSensitive: false,
+  );
+
+  static ({String? about, String textWithoutAbout}) _extractCompanySection(
+    String text,
+  ) {
+    final lines = text.split(RegExp(r'\r?\n'));
+    String cleanHeading(String line) => line
+        .trim()
+        .replaceFirst(RegExp(r'^[#*•\-]+\s*'), '')
+        .replaceAll('**', '')
+        .trim();
+
+    for (var start = 0; start < lines.length; start++) {
+      final heading = _companyHeading.firstMatch(cleanHeading(lines[start]));
+      if (heading == null) continue;
+      final paragraph = <String>[if (heading[1] != null) heading[1]!];
+      var end = start + 1;
+      while (end < lines.length) {
+        final line = cleanHeading(lines[end]);
+        if (_section.hasMatch(line) ||
+            _nextCompanySection.hasMatch(line) ||
+            _companyHeading.hasMatch(line) ||
+            RegExp(r'^#{1,6}\s').hasMatch(lines[end].trim())) {
+          break;
+        }
+        paragraph.add(lines[end].trim());
+        end++;
+      }
+      final about = normalizeCompanyAbout(paragraph.join('\n'));
+      if (about != null) {
+        return (
+          about: about,
+          textWithoutAbout: [...lines.take(start), ...lines.skip(end)].join('\n'),
+        );
+      }
+    }
+    return (about: null, textWithoutAbout: text);
+  }
+
+  static String? normalizeCompanyAbout(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return null;
+    return String.fromCharCodes(text.runes.take(maxCompanyAboutLength)).trimRight();
   }
 
   static String? _extractUrl(String text) {

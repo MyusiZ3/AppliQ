@@ -201,6 +201,9 @@ class AppStrings {
   static String get companyAboutLoadError => current.companyAboutLoadError;
   static String get companyAboutReload => current.companyAboutReload;
   static String get companyAboutTooLong => current.companyAboutTooLong;
+  static String get companyAboutNewHelp => current.companyAboutNewHelp;
+  static String get companyAboutAlreadyExists => current.companyAboutAlreadyExists;
+  static String get companyAboutSaveError => current.companyAboutSaveError;
   static String get companyNameHint => current.companyNameHint;
   static String get companyNameRequired => current.companyNameRequired;
   static String get positionTitleLabel => current.positionTitleLabel;

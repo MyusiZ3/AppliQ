@@ -173,6 +173,9 @@ abstract class BaseLanguage {
   String get companyAboutLoadError;
   String get companyAboutReload;
   String get companyAboutTooLong;
+  String get companyAboutNewHelp;
+  String get companyAboutAlreadyExists;
+  String get companyAboutSaveError;
   String get companyNameHint;
   String get companyNameRequired;
   String get positionTitleLabel;

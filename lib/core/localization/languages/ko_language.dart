@@ -338,6 +338,15 @@ class KoLanguage implements BaseLanguage {
 
   @override
   String get companyAboutTooLong => '2,000자 이내로 입력하세요.';
+
+  @override
+  String get companyAboutNewHelp => '기존 회사 소개는 회사 편집에서 변경할 수 있습니다.';
+
+  @override
+  String get companyAboutAlreadyExists => '지원 내역을 저장했습니다. 기존 회사 소개를 유지했습니다.';
+
+  @override
+  String get companyAboutSaveError => '지원 내역을 저장했습니다. 회사 소개는 저장하지 못했습니다. 회사 편집에서 다시 시도하세요.';
   @override
   String get companyNameHint => '예: 네이버, 카카오, 라인, 쿠팡';
   @override

@@ -74,8 +74,18 @@ class JobLinkService {
         .querySelector('meta[property="$name"],meta[name="$name"]')
         ?.attributes['content']);
     final org = first(job?['hiringOrganization']);
+    final orgElement = doc.querySelector('[itemprop=hiringOrganization]');
+    final orgDescriptionElement = orgElement?.querySelector('[itemprop=description]');
     final company = clean(org is Map ? org['name'] : org) ??
-        clean(doc.querySelector('[itemprop=hiringOrganization]')?.text);
+        clean(orgElement?.querySelector('[itemprop=name]')?.text) ??
+        (orgDescriptionElement == null ? clean(orgElement?.text) : null);
+    final orgDescription = org is Map ? org['description'] : null;
+    final organizationAbout = JobDescriptionParser.normalizeCompanyAbout(
+      orgDescription is String
+          ? _plain(html.parse(orgDescription).body)
+          : clean(orgDescriptionElement?.attributes['content']) ??
+              _plain(orgDescriptionElement?.clone(true)),
+    );
     final place = first(job?['jobLocation']);
     final address = place is Map ? place['address'] : place;
     final location = address is Map
@@ -134,6 +144,7 @@ class JobLinkService {
         jobUrl: url,
         jobPortal: link.jobPortal ?? JobPortal.website,
         companyName: employer,
+        companyAbout: organizationAbout ?? parsed.companyAbout,
         positionTitle: title,
         location: parsed.location,
         employmentType: parsed.employmentType,

@@ -202,6 +202,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     return list;
   }
 
+  late final Future<String?> _draftOwner;
+
   @override
   void initState() {
     super.initState();
@@ -249,13 +251,21 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
 
     _loadHistoricalSuggestions();
     if (widget.applicationToEdit == null) {
+      _draftOwner = widget.repository.getCurrentUserProfile().then(
+        (profile) => profile?.id,
+        onError: (Object _) => null,
+      );
       _checkAndRestoreDraft();
     }
   }
 
   Future<void> _checkAndRestoreDraft() async {
-    final draft = await LocalCacheService.getFormDraft();
+    final owner = await _draftOwner;
+    if (owner == null || !mounted) return;
+    final draft = await LocalCacheService.getFormDraft(userId: owner);
     if (draft == null || !mounted) return;
+    final profile = await widget.repository.getCurrentUserProfile();
+    if (!mounted || profile?.id != owner) return;
 
     final company = draft['company'] as String? ?? '';
     final position = draft['position'] as String? ?? '';
@@ -348,7 +358,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     );
 
     if (confirmed == true && mounted) {
-      await LocalCacheService.clearFormDraft();
+      await _clearDraft();
+      if (!mounted) return;
       setState(() {
         _companyController.clear();
         _companyAboutController.clear();
@@ -404,6 +415,40 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     } catch (_) {}
   }
 
+  Future<void> _clearDraft() async {
+    final owner = await _draftOwner;
+    if (owner != null) await LocalCacheService.clearFormDraft(userId: owner);
+  }
+
+  Future<void> _saveDraft() async {
+    final repository = widget.repository;
+    final data = <String, dynamic>{
+      'company': _companyController.text,
+      'companyAbout': _companyAboutController.text,
+      'position': _positionController.text,
+      'location': _locationController.text,
+      'portal': _jobPortal.index,
+      'portalCustom': _portalCustomController.text,
+      'url': _urlController.text,
+      'status': _status.index,
+      'salaryExpectation': _salaryExpectationController.text,
+      'salaryOffered': _salaryOfferedController.text,
+      'notes': _notesController.text,
+      'cvFileName': _cvFileName,
+      'cvFileUrl': _cvFileUrl,
+    };
+    final owner = await _draftOwner;
+    if (owner == null) return;
+    try {
+      final profile = await repository.getCurrentUserProfile();
+      if (profile?.id == owner) {
+        await LocalCacheService.saveFormDraft(data, userId: owner);
+      }
+    } catch (_) {
+      // This form no longer has a verified owner.
+    }
+  }
+
   @override
   void dispose() {
     if (!_isSaved &&
@@ -411,21 +456,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         (_companyController.text.trim().isNotEmpty ||
             _positionController.text.trim().isNotEmpty ||
             _companyAboutController.text.trim().isNotEmpty)) {
-      LocalCacheService.saveFormDraft({
-        'company': _companyController.text,
-        'companyAbout': _companyAboutController.text,
-        'position': _positionController.text,
-        'location': _locationController.text,
-        'portal': _jobPortal.index,
-        'portalCustom': _portalCustomController.text,
-        'url': _urlController.text,
-        'status': _status.index,
-        'salaryExpectation': _salaryExpectationController.text,
-        'salaryOffered': _salaryOfferedController.text,
-        'notes': _notesController.text,
-        'cvFileName': _cvFileName,
-        'cvFileUrl': _cvFileUrl,
-      });
+      _saveDraft();
     }
     _companyController.dispose();
     _companyAboutController.dispose();
@@ -746,7 +777,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         final companyAbout = _companyAboutController.text.trim();
         final created = await widget.repository.createApplication(application);
         _isSaved = true;
-        await LocalCacheService.clearFormDraft();
+        await _clearDraft();
         final logo = _companyLogo;
         String? aboutNotice;
         if (companyAbout.isNotEmpty) {
@@ -847,21 +878,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       _isSaved = false;
       if (mounted) {
         if (widget.applicationToEdit == null) {
-          await LocalCacheService.saveFormDraft({
-            'company': _companyController.text,
-            'companyAbout': _companyAboutController.text,
-            'position': _positionController.text,
-            'location': _locationController.text,
-            'portal': _jobPortal.index,
-            'portalCustom': _portalCustomController.text,
-            'url': _urlController.text,
-            'status': _status.index,
-            'salaryExpectation': _salaryExpectationController.text,
-            'salaryOffered': _salaryOfferedController.text,
-            'notes': _notesController.text,
-            'cvFileName': _cvFileName,
-            'cvFileUrl': _cvFileUrl,
-          });
+          await _saveDraft();
         }
         if (mounted) {
           UIHelper.handleError(context, e);

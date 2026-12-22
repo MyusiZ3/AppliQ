@@ -148,49 +148,46 @@ class LocalCacheService {
   }
 
   // --- FORM DRAFT (Proteksi ketikan formulir) ---
-  static String _draftKey([String? userId]) =>
-      (userId != null && userId.isNotEmpty) ? '${_keyDraftForm}_$userId' : _keyDraftForm;
+  static String _draftKey(String userId) => '${_keyDraftForm}_$userId';
 
-  static Future<void> saveFormDraft(Map<String, dynamic> data, {String? userId}) async {
+  static Future<void> saveFormDraft(
+    Map<String, dynamic> data, {
+    required String userId,
+  }) async {
+    if (userId.isEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key = _draftKey(userId);
-      await prefs.setString(key, jsonEncode(data));
-      // Jika ada userId, hapus juga key unscoped lama agar tidak tersisa data usang
-      if (userId != null && userId.isNotEmpty) {
-        await prefs.remove(_keyDraftForm);
-      }
+      await prefs.remove(_keyDraftForm);
+      await prefs.setString(_draftKey(userId), jsonEncode(data));
     } catch (e) {
       if (kDebugMode) debugPrint('LocalCacheService.saveFormDraft error: $e');
     }
   }
 
-  static Future<Map<String, dynamic>?> getFormDraft({String? userId}) async {
+  static Future<Map<String, dynamic>?> getFormDraft({
+    required String userId,
+  }) async {
+    if (userId.isEmpty) return null;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key = _draftKey(userId);
-      var raw = prefs.getString(key);
-      if ((raw == null || raw.isEmpty) && userId != null && userId.isNotEmpty) {
-        raw = prefs.getString(_keyDraftForm);
-      }
-      if (raw == null || raw.isEmpty) return null;
+      // Old drafts have no verified owner and cannot be restored safely.
+      await prefs.remove(_keyDraftForm);
+      final raw = prefs.getString(_draftKey(userId));
+      if (raw == null) return null;
 
-      final dynamic decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
     } catch (e) {
       if (kDebugMode) debugPrint('LocalCacheService.getFormDraft error: $e');
+      return null;
     }
-    return null;
   }
 
-  static Future<void> clearFormDraft({String? userId}) async {
+  static Future<void> clearFormDraft({required String userId}) async {
+    if (userId.isEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (userId != null && userId.isNotEmpty) {
-        await prefs.remove('${_keyDraftForm}_$userId');
-      }
+      await prefs.remove(_draftKey(userId));
       await prefs.remove(_keyDraftForm);
     } catch (e) {
       if (kDebugMode) debugPrint('LocalCacheService.clearFormDraft error: $e');

@@ -92,7 +92,7 @@ function Assert-AppliQApkSigner {
 
     # Some Build Tools show both v3 and v3.1 certificates even when the
     # requested SDK range starts at 33. Use each signer's advertised range.
-    $rangePattern = '^\s*Signer \(minSdkVersion=(\d+)(?: \(dev release=true\))?,\s*maxSdkVersion=(\d+)\):?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
+    $rangePattern = '^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+#\d+)?:?\s+\(minSdkVersion=(\d+)(?: \(dev release=true\))?,\s*maxSdkVersion=(\d+)\):?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
     $schemePattern = '^\s*(?:(V[1-4](?:\.\d+)?)\s+)?Signer(?:\s+#\d+)?:?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
     $fingerprints = @(
         foreach ($line in $signatureInfo) {
@@ -114,7 +114,8 @@ function Assert-AppliQApkSigner {
     )
     $fingerprints = @($fingerprints | Sort-Object -Unique)
     if ($fingerprints.Count -ne 1 -or $fingerprints[0] -ne $ExpectedFingerprint) {
-        throw 'APK does not use the approved certificate for the requested SDK range.'
+        $range = if ($MinSdk) { "SDK $MinSdk and newer" } elseif ($MaxSdk) { "SDK $MaxSdk and older" } else { 'all supported SDKs' }
+        throw "Could not confirm the approved certificate for $range in $ApkPath. Distinct matching signer certificates reported: $($fingerprints.Count)."
     }
 }
 

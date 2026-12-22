@@ -8,6 +8,29 @@ param(
     [switch]$ForceBuild
 )
 
+$expectedSigner = ($env:APPLIQ_RELEASE_CERT_SHA256 -replace '[:\s]', '').ToLowerInvariant()
+if ($expectedSigner -notmatch '^[0-9a-f]{64}$') {
+    throw 'Set APPLIQ_RELEASE_CERT_SHA256 to the approved release certificate fingerprint.'
+}
+if (!(Test-Path -LiteralPath 'android/key.properties' -PathType Leaf)) {
+    throw 'Configure Android release signing in android/key.properties.'
+}
+
+$apkSigner = Get-Command apksigner -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty Source
+if (!$apkSigner) {
+    $sdkRoot = $env:ANDROID_HOME
+    if (!$sdkRoot) { $sdkRoot = $env:ANDROID_SDK_ROOT }
+    if (!$sdkRoot) { $sdkRoot = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+    $apkSigner = Get-ChildItem -LiteralPath (Join-Path $sdkRoot 'build-tools') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Name } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+}
+if (!$apkSigner) { throw 'Android SDK Build Tools apksigner is required.' }
+
 Write-Host "--- Memulai proses Auto-Deploy AppliQ ---" -ForegroundColor Cyan
 
 # 1. Ambil & Kelola Versi (Auto-Bump Support)
@@ -122,6 +145,17 @@ if ($shouldBuild) {
         Write-Host "[ERROR] Build APK Gagal!" -ForegroundColor Red
         exit 1
     }
+}
+
+$signatureInfo = & $apkSigner verify --print-certs $apkPath
+if ($LASTEXITCODE -ne 0) { throw 'Release APK signature verification failed.' }
+$apkSigners = @($signatureInfo | ForEach-Object {
+    if ($_ -match '^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$') {
+        $Matches[1].ToLowerInvariant()
+    }
+})
+if ($apkSigners.Count -ne 1 -or $apkSigners[0] -ne $expectedSigner) {
+    throw 'Release APK must have exactly the approved signing certificate.'
 }
 
 # 3. Bersihkan Folder Public (Jangan masukkan file apk/bin agar deploy tidak terblokir)

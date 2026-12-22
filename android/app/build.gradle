@@ -5,6 +5,12 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def releaseProperties = new Properties()
+def releasePropertiesFile = rootProject.file("key.properties")
+if (releasePropertiesFile.isFile()) {
+    releasePropertiesFile.withInputStream { releaseProperties.load(it) }
+}
+
 android {
     namespace = "com.arch.appliq"
     compileSdk = flutter.compileSdkVersion
@@ -32,15 +38,39 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        release {
+            def keystorePath = releaseProperties.getProperty("storeFile")
+            storeFile = keystorePath ? rootProject.file(keystorePath) : null
+            storePassword = releaseProperties.getProperty("storePassword")
+            keyAlias = releaseProperties.getProperty("keyAlias")
+            keyPassword = releaseProperties.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            signingConfig = signingConfigs.release
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+}
+
+tasks.register("checkReleaseSigning") {
+    doLast {
+        def required = ["storeFile", "storePassword", "keyAlias", "keyPassword"]
+        if (required.any { !releaseProperties.getProperty(it)?.trim() }) {
+            throw new GradleException("Configure release signing in android/key.properties.")
+        }
+        if (!rootProject.file(releaseProperties.getProperty("storeFile")).isFile()) {
+            throw new GradleException("The configured release keystore does not exist.")
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn("checkReleaseSigning")
 }
 
 dependencies {

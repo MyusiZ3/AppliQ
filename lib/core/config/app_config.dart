@@ -1,6 +1,6 @@
 class AppConfig {
-  static const String appVersion = '2.1.3';
-  static const int buildNumber = 9;
+  static const String appVersion = '2.1.4';
+  static const int buildNumber = 10;
 
   static String supabaseUrl = '';
   static String supabaseAnonKey = '';

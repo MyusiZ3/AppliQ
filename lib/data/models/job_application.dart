@@ -19,6 +19,7 @@ class JobApplication {
   final String? cvFileUrl;
   final String? cvFileName;
   final bool isFavorite;
+  final bool followUpRead;
   final List<String> reachedStages;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -42,6 +43,7 @@ class JobApplication {
     this.cvFileUrl,
     this.cvFileName,
     this.isFavorite = false,
+    this.followUpRead = false,
     this.reachedStages = const ['applied'],
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -80,6 +82,7 @@ class JobApplication {
       isFavorite: json['is_favorite'] == true ||
           json['is_favorite'] == 'true' ||
           json['is_favorite'] == 1,
+      followUpRead: json['follow_up_read'] == true,
       reachedStages: json['reached_stages'] != null && json['reached_stages'] is List
           ? (json['reached_stages'] as List)
               .map((e) => e.toString().toLowerCase())
@@ -117,6 +120,7 @@ class JobApplication {
       'cv_file_url': cvFileUrl,
       'cv_file_name': cvFileName,
       'is_favorite': isFavorite,
+      'follow_up_read': followUpRead,
       'reached_stages': reachedStages,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
@@ -143,6 +147,7 @@ class JobApplication {
     String? cvFileName,
     bool clearCvFile = false,
     bool? isFavorite,
+    bool? followUpRead,
     List<String>? reachedStages,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -166,6 +171,7 @@ class JobApplication {
       cvFileUrl: clearCvFile ? null : (cvFileUrl ?? this.cvFileUrl),
       cvFileName: clearCvFile ? null : (cvFileName ?? this.cvFileName),
       isFavorite: isFavorite ?? this.isFavorite,
+      followUpRead: followUpRead ?? this.followUpRead,
       reachedStages: reachedStages ?? this.reachedStages,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

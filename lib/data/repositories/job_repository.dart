@@ -29,6 +29,7 @@ abstract class JobRepository {
   });
   Future<void> deleteApplication(String id);
   Future<void> toggleFavorite(String id);
+  Future<void> markFollowUpsAsRead(Iterable<String> ids);
 
   // Application Logs (Stages)
   Future<List<ApplicationLog>> getApplicationLogs(String applicationId, {bool forceRefresh = false});

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +6,6 @@ import '../../core/localization/app_strings.dart';
 import '../../data/models/job_application.dart';
 import '../../data/models/application_log.dart';
 import '../../services/notification_service.dart';
-import '../../services/background_notification_service.dart';
 import '../../utils/language_manager.dart';
 import '../../utils/ui_helper.dart';
 import 'company_editor.dart';
@@ -17,16 +15,14 @@ class NotificationSheet extends StatefulWidget {
   final List<Map<String, dynamic>> upcomingSchedules;
   final List<JobApplication> staleApplications;
   final ValueChanged<JobApplication>? onOpen;
-  final ValueChanged<String>? onMarkAsRead;
-  final ValueChanged<List<String>>? onMarkAllAsRead;
+  final Future<void> Function(List<String>)? saveRead;
 
   const NotificationSheet({
     super.key,
     required this.upcomingSchedules,
     required this.staleApplications,
     this.onOpen,
-    this.onMarkAsRead,
-    this.onMarkAllAsRead,
+    this.saveRead,
   });
 
   static void show(
@@ -34,8 +30,7 @@ class NotificationSheet extends StatefulWidget {
     required List<Map<String, dynamic>> upcomingSchedules,
     required List<JobApplication> staleApplications,
     ValueChanged<JobApplication>? onOpen,
-    ValueChanged<String>? onMarkAsRead,
-    ValueChanged<List<String>>? onMarkAllAsRead,
+    required Future<void> Function(List<String>) saveRead,
   }) {
     Navigator.of(context)
         .push<JobApplication>(
@@ -45,8 +40,7 @@ class NotificationSheet extends StatefulWidget {
           upcomingSchedules: upcomingSchedules,
           staleApplications: staleApplications,
           onOpen: onOpen,
-          onMarkAsRead: onMarkAsRead,
-          onMarkAllAsRead: onMarkAllAsRead,
+          saveRead: saveRead,
         ),
       ),
     )
@@ -78,17 +72,10 @@ class _NotificationSheetState extends State<NotificationSheet> {
     HapticFeedback.selectionClick();
     final ids =
         app == null ? _followUps.map((item) => item.id).toList() : [app.id];
-    final markAll = widget.onMarkAllAsRead;
-    final markOne = widget.onMarkAsRead;
     try {
-      if (app == null) {
-        await NotificationService.instance.markAllFollowUpsAsRead(ids);
-        markAll?.call(ids);
-      } else {
-        await NotificationService.instance.markFollowUpAsRead(app.id);
-        markOne?.call(app.id);
-      }
-      unawaited(BackgroundNotificationService.sync());
+      final saveRead =
+          widget.saveRead ?? NotificationService.instance.markAllFollowUpsAsRead;
+      await saveRead(ids);
       if (!mounted) return;
       setState(() {
         _followUps.removeWhere((item) => ids.contains(item.id));
@@ -99,6 +86,8 @@ class _NotificationSheetState extends State<NotificationSheet> {
           app == null
               ? AppStrings.markedAllAsReadToast
               : AppStrings.markedAsReadToast);
+    } catch (error) {
+      if (mounted) UIHelper.handleError(context, error);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -245,7 +234,7 @@ class _NotificationSheetState extends State<NotificationSheet> {
                           onOpen: widget.onOpen == null
                               ? null
                               : () => Navigator.of(context).pop(app),
-                          onRead: _saving ? null : () => _markRead(app),
+                          onRead: _saving || log != null ? null : () => _markRead(app),
                         );
                       },
                     ),

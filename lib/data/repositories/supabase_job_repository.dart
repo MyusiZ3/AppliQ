@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../../services/background_notification_service.dart';
 import '../../services/company_logo_service.dart' show companyKey;
+import '../../services/notification_service.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -299,8 +300,23 @@ class SupabaseJobRepository implements JobRepository {
       );
 
       if (_supabase.auth.currentUser?.id != userId) return [];
-      _cachedApplications = (response as List).map((json) => JobApplication.fromJson(json)).toList();
-      await LocalCacheService.saveApplications(userId, _cachedApplications!);
+      final apps = response.map(JobApplication.fromJson).toList();
+      final legacy = await NotificationService.instance.getReadFollowUpIds();
+      final pending = apps
+          .where((app) => !app.followUpRead && legacy.contains(app.id))
+          .map((app) => app.id)
+          .toSet();
+      if (pending.isNotEmpty && _supabase.auth.currentUser?.id == userId) {
+        try {
+          await _writeFollowUpReads(userId, pending);
+          _applyFollowUpReads(apps, pending);
+        } catch (_) {
+          // Existing devices keep using their local marks until sync succeeds.
+        }
+      }
+      if (_supabase.auth.currentUser?.id != userId) return [];
+      _cachedApplications = apps;
+      await LocalCacheService.saveApplications(userId, apps);
       unawaited(BackgroundNotificationService.sync());
       return _cachedApplications!;
     } catch (e) {
@@ -639,6 +655,49 @@ class SupabaseJobRepository implements JobRepository {
           }
         }
         rethrow;
+      }
+    }
+  }
+
+  @override
+  Future<void> markFollowUpsAsRead(Iterable<String> ids) async {
+    final read = ids.toSet();
+    if (read.isEmpty) return;
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null) throw StateError('No signed-in user');
+    await _inFlightApplications;
+    if (_supabase.auth.currentUser?.id != userId) {
+      throw StateError('Account changed');
+    }
+    await _writeFollowUpReads(userId, read);
+    if (_supabase.auth.currentUser?.id != userId) return;
+
+    final apps = _cachedApplications;
+    if (apps != null) {
+      _applyFollowUpReads(apps, read);
+      await LocalCacheService.saveApplications(userId, apps);
+    }
+    await NotificationService.instance.markAllFollowUpsAsRead(read);
+    await BackgroundNotificationService.sync();
+    notifyDataChanged();
+  }
+
+  Future<void> _writeFollowUpReads(String userId, Set<String> ids) async {
+    final patch = {'follow_up_read': true};
+    await _diagnosePatch('job_applications', patch, () async {
+      await NetworkHelper.runWithRetry(() => _supabase
+          .from('job_applications')
+          .update(patch)
+          .eq('user_id', userId)
+          .inFilter('id', ids.toList()));
+    });
+  }
+
+  void _applyFollowUpReads(List<JobApplication> apps, Set<String> ids) {
+    for (var i = 0; i < apps.length; i++) {
+      final app = apps[i];
+      if (ids.contains(app.id) && !app.followUpRead) {
+        apps[i] = app.copyWith(followUpRead: true);
       }
     }
   }

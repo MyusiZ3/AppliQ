@@ -53,7 +53,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<JobApplication> _applications = [];
   List<Map<String, dynamic>> _upcomingSchedules = [];
   bool _isLoading = true;
-  bool _isFollowUpDismissed = false;
   bool _hasReadNotifications = false;
   Set<String> _readFollowUpIds = {};
   dynamic _loadError;
@@ -123,6 +122,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _saveFollowUpsRead(List<String> ids) async {
+    await widget.repository.markFollowUpsAsRead(ids);
+    if (!mounted) return;
+    setState(() => _readFollowUpIds = {..._readFollowUpIds, ...ids});
+  }
+
+  Future<void> _markFollowUpBannerRead(List<JobApplication> apps) async {
+    HapticFeedback.lightImpact();
+    try {
+      await _saveFollowUpsRead(apps.map((app) => app.id).toList());
+      if (!mounted) return;
+      UIHelper.showSuccessSnackBar(context, AppStrings.markedAllAsReadToast);
+    } catch (error) {
+      if (mounted) UIHelper.handleError(context, error);
+    }
+  }
+
   static final NumberFormat _salaryFormatter =
       NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
@@ -176,7 +192,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           await NotificationService.instance.getReadFollowUpIds();
 
       final staleApps = apps.where((app) {
-        if (readFollowUpIds.contains(app.id)) return false;
+        if (app.followUpRead || readFollowUpIds.contains(app.id)) return false;
         if (app.status != ApplicationStatus.applied &&
             app.status != ApplicationStatus.noResponse) {
           return false;
@@ -289,7 +305,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .length;
 
     final staleApplications = _applications.where((app) {
-      if (_readFollowUpIds.contains(app.id)) return false;
+      if (app.followUpRead || _readFollowUpIds.contains(app.id)) return false;
       if (app.status != ApplicationStatus.applied &&
           app.status != ApplicationStatus.noResponse) {
         return false;
@@ -370,8 +386,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ],
 
                               // Smart Follow-Up Reminder Alert (If any stale applications)
-                              if (!_isFollowUpDismissed &&
-                                  staleApplications.isNotEmpty) ...[
+                              if (staleApplications.isNotEmpty) ...[
                                 const SizedBox(height: 18),
                                 _buildFollowUpAlert(staleApplications, isDark),
                               ],
@@ -846,23 +861,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     )),
                     GestureDetector(
-                      onTap: () async {
-                        HapticFeedback.lightImpact();
-                        final ids = staleApps.map((a) => a.id).toList();
-                        await NotificationService.instance
-                            .markAllFollowUpsAsRead(ids);
-    await BackgroundNotificationService.sync();
-                        if (mounted) {
-                          setState(() {
-                            _readFollowUpIds = {..._readFollowUpIds, ...ids};
-                            _isFollowUpDismissed = true;
-                          });
-                          UIHelper.showSuccessSnackBar(
-                            context,
-                            AppStrings.markedAllAsReadToast,
-                          );
-                        }
-                      },
+                      onTap: () => _markFollowUpBannerRead(staleApps),
                       child: Icon(
                         CupertinoIcons.xmark,
                         size: 14,
@@ -923,23 +922,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
                     GestureDetector(
-                      onTap: () async {
-                        HapticFeedback.lightImpact();
-                        final ids = staleApps.map((a) => a.id).toList();
-                        await NotificationService.instance
-                            .markAllFollowUpsAsRead(ids);
-    await BackgroundNotificationService.sync();
-                        if (mounted) {
-                          setState(() {
-                            _readFollowUpIds = {..._readFollowUpIds, ...ids};
-                            _isFollowUpDismissed = true;
-                          });
-                          UIHelper.showSuccessSnackBar(
-                            context,
-                            AppStrings.markedAllAsReadToast,
-                          );
-                        }
-                      },
+                      onTap: () => _markFollowUpBannerRead(staleApps),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1082,21 +1065,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       builder: (_) => ApplicationDetailScreen(applicationId:app.id,repository:widget.repository))),
                     upcomingSchedules: _upcomingSchedules,
                     staleApplications: staleApplications,
-                    onMarkAsRead: (appId) {
-                      if (mounted) {
-                        setState(() {
-                          _readFollowUpIds = {..._readFollowUpIds, appId};
-                        });
-                      }
-                    },
-                    onMarkAllAsRead: (ids) {
-                      if (mounted) {
-                        setState(() {
-                          _readFollowUpIds = {..._readFollowUpIds, ...ids};
-                          _isFollowUpDismissed = true;
-                        });
-                      }
-                    },
+                    saveRead: _saveFollowUpsRead,
                   );
                 }
               },

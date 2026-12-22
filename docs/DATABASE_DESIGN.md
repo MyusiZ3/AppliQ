@@ -589,3 +589,7 @@ GRANT EXECUTE ON FUNCTION public.delete_current_user() TO authenticated;
 Jalankan [migrasi profil perusahaan](../supabase/migrations/20261222000000_company_profiles.sql) setelah skema dasar dibuat. Migrasi menghubungkan lamaran yang sudah ada ke satu profil untuk setiap kombinasi pengguna dan nama perusahaan yang dinormalisasi. Trigger menghubungkan lamaran baru dan lamaran yang berpindah perusahaan. Kolom `about` menyimpan deskripsi hingga 2.000 karakter. RLS membatasi akses ke pemilik, dan RPC `edit_company_profile` menyimpan deskripsi serta penggantian nama dalam satu transaksi.
 
 Logo tetap disimpan di Google Drive pribadi. Perangkat Android dan iOS memulihkan cache logo saat sinkronisasi berhasil dengan akun AppliQ dan Google Drive yang sama.
+
+## Status baca pengingat follow-up
+
+[Migrasi status baca](../supabase/migrations/20261222000100_follow_up_read.sql) menambahkan `job_applications.follow_up_read`. Aplikasi menyinkronkan tanda baca per lamaran dengan RLS yang sudah berlaku pada tabel tersebut. Saat memuat lamaran, aplikasi juga menyinkronkan tanda baca lama yang masih tersedia di perangkat.

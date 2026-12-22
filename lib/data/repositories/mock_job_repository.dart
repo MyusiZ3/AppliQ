@@ -375,6 +375,18 @@ class MockJobRepository implements JobRepository {
   }
 
   @override
+  Future<void> markFollowUpsAsRead(Iterable<String> ids) async {
+    final read = ids.toSet();
+    for (var i = 0; i < _applications.length; i++) {
+      final app = _applications[i];
+      if (read.contains(app.id)) {
+        _applications[i] = app.copyWith(followUpRead: true);
+      }
+    }
+    notifyDataChanged();
+  }
+
+  @override
   Future<void> toggleFavorite(String id) async {
     final index = _applications.indexWhere((a) => a.id == id);
     if (index != -1) {

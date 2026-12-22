@@ -156,7 +156,9 @@ class BackgroundNotificationService {
     final byId = {for (final app in apps) app.id: app};
     final stale = <JobApplication>[];
     for (final app in apps) {
-      if (read.contains(app.id) || !needsFollowUp(app)) continue;
+      if (app.followUpRead || read.contains(app.id) || !needsFollowUp(app)) {
+        continue;
+      }
       final target = followUpTime(app.appliedDate);
       final id = 'followup_${app.id}'.hashCode;
       if (!target.isAfter(now)) {

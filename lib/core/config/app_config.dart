@@ -1,8 +1,8 @@
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class AppConfig {
-  static const String appVersion = '2.1.2';
-  static const int buildNumber = 8;
+  static const String appVersion = '2.1.3';
+  static const int buildNumber = 9;
 
   static String supabaseUrl = '';
   static String supabaseAnonKey = '';

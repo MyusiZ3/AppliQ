@@ -45,7 +45,7 @@ AppliQ/
 │   ├── main.dart               # Entry point, AppConfig, Supabase/Theme Init, AuthGate
 │   ├── core/
 │   │   ├── config/
-│   │   │   └── app_config.dart          # Environment variables loader (.env / dart-define)
+│   │   │   └── app_config.dart          # Compile-time public client configuration
 │   │   ├── constants/
 │   │   │   ├── app_colors.dart          # Neo-Pastel tokens, Obsidian dark & Slate light surfaces
 │   │   │   ├── app_enums.dart           # EmploymentType, WorkSystem, JobPortal, ApplicationStatus
@@ -257,6 +257,6 @@ Aplikasi memiliki dua mode tema utama:
 3. **Penyimpanan State & Cache**:
    - Setiap mutasi data di repository (`create`, `update`, `delete`) wajib memanggil `notifyDataChanged()` dan memperbarui cache `LocalCacheService`.
 4. **Keamanan & Secrets**:
-   - Jangan pernah melakukan hardcode token Supabase service key atau API key rahasia di dalam kode dart. Gunakan `.env` atau `--dart-define`.
+   - Simpan service key Supabase dan API key rahasia di server. Aset dan konfigurasi kompilasi aplikasi hanya boleh berisi konfigurasi klien publik.
    - Selalu pastikan query database Supabase mengandalkan RLS dengan `auth.uid()`.
 

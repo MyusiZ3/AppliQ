@@ -102,49 +102,38 @@ if ($Bump -and $Bump -ne "none") {
 
 Write-Host "[OK] Versi target release: v$versionName (Full: $fullVersion)" -ForegroundColor Green
 
-# 2. Build APK (Hanya jika belum ada, versi berubah, atau -ForceBuild)
-Write-Host "--- Memeriksa Build APK ---" -ForegroundColor Yellow
-$lastVersionFile = "build\app\outputs\flutter-apk\last_version.txt"
-$lastVersion = ""
-if (Test-Path $lastVersionFile) {
-    $lastVersion = (Get-Content $lastVersionFile -Raw).Trim()
-}
-
+# Build from the current source and public client configuration.
 $apkPath = "build\app\outputs\flutter-apk\app-release.apk"
-$shouldBuild = $true
+if ($ForceBuild -and (Test-Path -LiteralPath $apkPath)) {
+    Remove-Item -LiteralPath $apkPath -Force -ErrorAction Stop
+}
 
-if (-not $ForceBuild -and (Test-Path $apkPath)) {
-    if ($lastVersion -eq $versionName) {
-        Write-Host "[INFO] File Build v$versionName terdeteksi, melewati proses build..." -ForegroundColor Gray
-        $shouldBuild = $false
-    } else {
-        Write-Host "[INFO] Versi berubah ($lastVersion -> $versionName). Memaksa build ulang..." -ForegroundColor Cyan
+$buildArgs = @("build", "apk", "--release", "--obfuscate", "--split-debug-info=build/app/outputs/symbols")
+$clientConfigKeys = @('SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GOOGLE_WEB_CLIENT_ID', 'USE_MOCK_DATA')
+if (Test-Path -LiteralPath '.env' -PathType Leaf) {
+    $clientConfig = @{}
+    foreach ($line in Get-Content -LiteralPath '.env') {
+        if ($line -notmatch '^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$') { continue }
+        $name = $Matches[1]
+        $value = $Matches[2]
+        if ($name -cnotin $clientConfigKeys) { continue }
+        if ($value -match '^([''"])(.*)\1\s*(?:#.*)?$') {
+            $value = $Matches[2]
+        } else {
+            $value = ($value -replace '\s+#.*$', '').Trim()
+        }
+        $clientConfig[$name] = $value
+    }
+    foreach ($name in $clientConfigKeys) {
+        if ($clientConfig.ContainsKey($name)) {
+            $buildArgs += "--dart-define=$name=$($clientConfig[$name])"
+        }
     }
 }
 
-if ($shouldBuild) {
-    if (Test-Path $apkPath) {
-        Write-Host "Menghapus build lama..." -ForegroundColor Gray
-        Remove-Item $apkPath -Force
-    }
-
-    Write-Host "Memulai Build APK (Release v$versionName)..." -ForegroundColor Yellow
-    $buildArgs = @("build", "apk", "--release", "--obfuscate", "--split-debug-info=build/app/outputs/symbols")
-    if (Test-Path ".env") {
-        $buildArgs += "--dart-define-from-file=.env"
-    }
-    flutter @buildArgs
-
-    if ($LASTEXITCODE -eq 0) {
-        if (!(Test-Path "build\app\outputs\flutter-apk")) {
-            New-Item -ItemType Directory -Path "build\app\outputs\flutter-apk" -Force | Out-Null
-        }
-        $versionName | Out-File $lastVersionFile -NoNewline
-        Write-Host "[OK] Build v$versionName selesai!" -ForegroundColor Green
-    } else {
-        Write-Host "[ERROR] Build APK Gagal!" -ForegroundColor Red
-        exit 1
-    }
+flutter @buildArgs
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $apkPath -PathType Leaf)) {
+    throw 'Release APK build failed.'
 }
 
 $signatureInfo = & $apkSigner verify --print-certs $apkPath

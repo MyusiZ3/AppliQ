@@ -67,7 +67,7 @@ lib/
 
 ### Environment Configuration
 
-Create a `.env` file in the project root directory containing the following keys:
+Use a local `.env` file containing only the following public client settings. Keep privileged keys and service credentials on the server.
 
 ```env
 SUPABASE_URL=https://your-project-id.supabase.co
@@ -90,7 +90,7 @@ GOOGLE_WEB_CLIENT_ID=your-google-oauth-web-client-id.apps.googleusercontent.com
 
 3. Run the application:
    ```bash
-   flutter run
+   flutter run --dart-define-from-file=.env
    ```
 
 ---

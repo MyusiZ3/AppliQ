@@ -141,10 +141,11 @@ Copyright (C) 2026 Muhamad Sidik ([@MyusiZ3](https://github.com/MyusiZ3)).
 
 Keep the release keystore outside the repository. Set `storeFile`, `storePassword`,
 `keyAlias`, and `keyPassword` in the ignored `android/key.properties` file.
-Use forward slashes in the keystore path on Windows. Set
-`APPLIQ_RELEASE_CERT_SHA256` in the release shell to the SHA-256 fingerprint
-of the approved signing certificate. `deploy_app.ps1` uses Android SDK Build
-Tools to verify the signed APK before publishing it.
+Use forward slashes in the keystore path on Windows. Add the approved
+certificate's SHA-256 fingerprint as `certificateSha256` in the same file.
+The `APPLIQ_RELEASE_CERT_SHA256` environment variable takes precedence
+when set. `deploy_app.ps1` uses Android SDK Build Tools to verify the signed
+APK before publishing it.
 
 Compare the approved certificate with the APK already distributed to users.
 Changing the signing identity affects in-place updates to existing installations.

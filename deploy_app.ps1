@@ -8,12 +8,22 @@ param(
     [switch]$ForceBuild
 )
 
-$expectedSigner = ($env:APPLIQ_RELEASE_CERT_SHA256 -replace '[:\s]', '').ToLowerInvariant()
-if ($expectedSigner -notmatch '^[0-9a-f]{64}$') {
-    throw 'Set APPLIQ_RELEASE_CERT_SHA256 to the approved release certificate fingerprint.'
-}
-if (!(Test-Path -LiteralPath 'android/key.properties' -PathType Leaf)) {
+$signingProperties = 'android/key.properties'
+if (!(Test-Path -LiteralPath $signingProperties -PathType Leaf)) {
     throw 'Configure Android release signing in android/key.properties.'
+}
+
+$approvedFingerprint = $env:APPLIQ_RELEASE_CERT_SHA256
+if ([string]::IsNullOrWhiteSpace($approvedFingerprint)) {
+    $fingerprintPattern = '^\s*certificateSha256\s*=\s*([0-9a-fA-F:\s]+)$'
+    $fingerprintEntry = @(Select-String -LiteralPath $signingProperties -CaseSensitive -Pattern $fingerprintPattern)
+    if ($fingerprintEntry.Count -eq 1) {
+        $approvedFingerprint = $fingerprintEntry[0].Matches[0].Groups[1].Value
+    }
+}
+$expectedSigner = ($approvedFingerprint -replace '[:\s]', '').ToLowerInvariant()
+if ($expectedSigner -notmatch '^[0-9a-f]{64}$') {
+    throw 'Set certificateSha256 in android/key.properties or APPLIQ_RELEASE_CERT_SHA256 to the approved release certificate fingerprint.'
 }
 
 $apkSigner = Get-Command apksigner -CommandType Application -ErrorAction SilentlyContinue |
@@ -138,11 +148,16 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $apkPath -PathType Leaf)) {
 
 $signatureInfo = & $apkSigner verify --print-certs $apkPath
 if ($LASTEXITCODE -ne 0) { throw 'Release APK signature verification failed.' }
-$apkSigners = @($signatureInfo | ForEach-Object {
-    if ($_ -match '^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$') {
-        $Matches[1].ToLowerInvariant()
-    }
-})
+# Build Tools may list signers per APK signature scheme or as numbered signers.
+# Deduplicate the certificate when multiple schemes use the same signing key.
+$signerDigestPattern = '^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+#\d+)?:?\s+certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$'
+$apkSigners = @(
+    $signatureInfo | ForEach-Object {
+        if ($_ -match $signerDigestPattern) {
+            $Matches[1].ToLowerInvariant()
+        }
+    } | Sort-Object -Unique
+)
 if ($apkSigners.Count -ne 1 -or $apkSigners[0] -ne $expectedSigner) {
     throw 'Release APK must have exactly the approved signing certificate.'
 }

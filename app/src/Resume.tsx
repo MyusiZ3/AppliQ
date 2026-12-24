@@ -3,6 +3,8 @@ import { ArrowUpRight, Check, Mail, MapPin, Pencil, Phone, Plus, Save, Trash2 } 
 import type { User } from '@supabase/supabase-js'
 import { useLanguage, type Locale } from './Language'
 import { supabase } from './client'
+import { EditConflict, conflictMessage, unchangedMessage, normalizedText, sameValue, versionedPatch } from './editPatch'
+import { asList, editedResumeItems, readResumeItems, resumeItemKey, replaceVisibleLines, textLines, type ResumeItem } from './resumePatch'
 import './resume-workspace.css'
 
 type Row = Record<string, unknown>
@@ -22,7 +24,7 @@ const order: Section[] = ['identity', 'summary', 'experiences', 'educations', 'c
 const listKeys: ListKey[] = ['experiences', 'educations', 'certifications']
 type FormKey = typeof identity[number][0] | 'summary' | 'technical_skills' | 'soft_skills'
 type Draft = Record<FormKey, string>
-type Items = Record<ListKey, Row[]>
+type Items = Record<ListKey, ResumeItem[]>
 type Editor = { section: Section; index?: number } | null
 const copy = {
   id: { outline: 'Isi resume', identity: 'Profil & kontak', summary: 'Ringkasan profesional', skills: 'Keahlian', edit: 'Edit', done: 'Selesai', add: 'Tambah entri', draft: 'Perubahan belum disimpan', emptyIdentity: 'Lengkapi profil', emptySummary: 'Tambahkan ringkasan profesional.', emptyItems: 'Belum ada entri.', emptySkills: 'Tambahkan keahlian.', untitled: 'Entri tanpa judul', soft: 'Keahlian interpersonal', required: 'Isi nama lengkap sebelum menyimpan.', discard: 'Muat versi terbaru? Perubahan yang belum disimpan akan hilang.', reloadError: 'Versi terbaru gagal dimuat. Draf Anda tetap ada.', saved: 'Resume tersimpan.', saving: 'Menyimpan…', contact: 'Kontak', region: 'Dokumen resume' },
@@ -30,11 +32,7 @@ const copy = {
   ja: { outline: '目次', identity: 'プロフィール・連絡先', summary: '職務要約', skills: 'スキル', edit: '編集', done: '完了', add: '項目を追加', draft: '未保存の変更', emptyIdentity: 'プロフィールを入力', emptySummary: '職務要約を追加してください。', emptyItems: 'まだ登録されていません。', emptySkills: 'スキルを追加してください。', untitled: '無題の項目', soft: 'ソフトスキル', required: '保存する前に氏名を入力してください。', discard: '最新版を読み込みますか？未保存の変更は失われます。', reloadError: '最新版を読み込めませんでした。下書きは保持されています。', saved: '履歴書を保存しました。', saving: '保存中…', contact: '連絡先', region: '履歴書' },
   ko: { outline: '목차', identity: '프로필 및 연락처', summary: '경력 요약', skills: '역량', edit: '편집', done: '완료', add: '항목 추가', draft: '저장하지 않은 변경 사항', emptyIdentity: '프로필을 입력하세요', emptySummary: '경력 요약을 추가하세요.', emptyItems: '등록된 항목이 없습니다.', emptySkills: '역량을 추가하세요.', untitled: '제목 없는 항목', soft: '대인 관계 역량', required: '저장하기 전에 성명을 입력하세요.', discard: '최신 버전을 불러올까요? 저장하지 않은 변경 사항은 사라집니다.', reloadError: '최신 버전을 불러오지 못했습니다. 초안은 그대로 유지됩니다.', saved: '이력서를 저장했습니다.', saving: '저장 중…', contact: '연락처', region: '이력서' },
 } satisfies Record<Locale, Record<string, string>>
-const lines = (value: string) => value.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-function asList(value: unknown): unknown[] {
-  if (typeof value === 'string') { try { value = JSON.parse(value) } catch { return [] } }
-  return Array.isArray(value) ? value : []
-}
+const lines = textLines
 const text = (v: unknown) => Array.isArray(v) ? v.filter(x => typeof x === 'string').join('\n') : typeof v === 'string' ? v : ''
 const safeLink = (v: string) => { try { const u = new URL(v); return /^(https?):$/.test(u.protocol) ? u.href : undefined } catch { return undefined } }
 function createDraft(row: Row): Draft {
@@ -42,7 +40,7 @@ function createDraft(row: Row): Draft {
     technical_skills: text(asList(row.technical_skills)), soft_skills: text(asList(row.soft_skills)) } as Draft
 }
 function createItems(row: Row): Items {
-  const read = (key: ListKey) => asList(row[key]).filter((v): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)).map(v => ({ ...v, id: v.id ?? crypto.randomUUID() }))
+  const read = (key: ListKey) => readResumeItems(row[key])
   return { experiences: read('experiences'), educations: read('educations'), certifications: read('certifications') }
 }
 function ResumeDocument({ user }: { user: User }) {
@@ -52,7 +50,7 @@ function ResumeDocument({ user }: { user: User }) {
   const [items, setItems] = useState<Items>(() => createItems({}))
   const [editor, setEditor] = useState<Editor>(null), [active, setActive] = useState<Section>('identity')
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true)
-  const [notice, setNotice] = useState<'' | 'loadError' | 'reloadError' | 'saveError' | 'required' | 'saved'>('')
+  const [notice, setNotice] = useState<'' | 'loadError' | 'reloadError' | 'saveError' | 'conflict' | 'unchanged' | 'required' | 'saved'>('')
   const [revision, setRevision] = useState(0)
   const lock = useRef(false), shell = useRef<HTMLFormElement>(null)
   const alive = useRef(true), hasDraft = useRef(false), userRef = useRef(user)
@@ -95,17 +93,34 @@ function ResumeDocument({ user }: { user: User }) {
     if (!record || lock.current || loading) return
     if (!draft.full_name.trim()) { setNotice('required'); open('identity'); return }
     lock.current = true; setBusy(true); setNotice('')
-    const changes = { ...Object.fromEntries(identity.map(([key]) => [key, draft[key].trim()])), summary: draft.summary.trim(),
-      technical_skills: lines(draft.technical_skills), soft_skills: lines(draft.soft_skills), ...items, updated_at: new Date().toISOString() }
     try {
-      const table = supabase.from('user_resumes'), exists = typeof record.id === 'string'
-      let request = exists ? table.update(changes).eq('user_id', user.id) : table.insert({ ...changes, user_id: user.id })
-      if (exists && typeof record.updated_at === 'string') request = request.eq('updated_at', record.updated_at)
-      const { data, error } = await request.select('*').maybeSingle()
+      const exists = typeof record.id === 'string'
+      const values: Row = { ...Object.fromEntries(identity.map(([key]) => [key, draft[key].trim()])), summary: draft.summary.trim() }
+      const changes: Row = {}
+      for (const [key, value] of Object.entries(values)) {
+        if (!exists || normalizedText(record[key]) !== value) changes[key] = value
+      }
+      for (const key of ['technical_skills', 'soft_skills'] as const) {
+        const value = exists ? replaceVisibleLines(record[key], draft[key]) : lines(draft[key])
+        if (!exists || !sameValue(record[key], value)) changes[key] = value
+      }
+      for (const key of listKeys) {
+        const value = editedResumeItems(record[key], items[key])
+        if (!exists || !sameValue(record[key], value)) changes[key] = value ?? []
+      }
+      if (exists && !Object.keys(changes).length) {
+        setDirty(false); setNotice('unchanged'); return
+      }
+      const { data, error } = exists
+        ? await versionedPatch({ table: 'user_resumes', owner: user.id, id: String(record.id) },
+          record, Object.keys(changes), () => changes)
+        : await supabase.from('user_resumes').insert({ ...changes, updated_at: new Date().toISOString(), user_id: user.id })
+          .select('*').maybeSingle()
       if (error || !data) throw error ?? new Error()
       if (!alive.current) return
       setRecord(data); setDraft(createDraft(data)); setItems(createItems(data)); setEditor(null); setDirty(false); setNotice('saved')
-    } catch { if (alive.current) setNotice('saveError') } finally { lock.current = false; if (alive.current) setBusy(false) }
+    } catch (cause) { if (alive.current) setNotice(cause instanceof EditConflict ? 'conflict' : 'saveError') }
+    finally { lock.current = false; if (alive.current) setBusy(false) }
   }
   const disabled = busy || loading
   function reload() { if (!dirty || window.confirm(t.discard)) setRevision(v => v + 1) }
@@ -127,7 +142,8 @@ function ResumeDocument({ user }: { user: User }) {
     const i = items[key].length
     setItems(prev => ({ ...prev, [key]: [...prev[key], { id: crypto.randomUUID() }] })); mark(); open(key, i)
   }
-  const feedback = notice === 'saved' ? t.saved : notice === 'required' ? t.required : notice === 'saveError'
+  const feedback = notice === 'saved' ? t.saved : notice === 'unchanged' ? label(unchangedMessage)
+    : notice === 'conflict' ? label(conflictMessage) : notice === 'required' ? t.required : notice === 'saveError'
     ? label('Resume gagal disimpan. Jika diedit di perangkat lain, muat ulang sebelum menyimpan lagi.') : notice === 'reloadError' ? t.reloadError : ''
   return <form onSubmit={save} noValidate className="cv-workspace" ref={shell} aria-label={t.region} aria-busy={disabled}>
     <aside className="cv-rail">
@@ -138,8 +154,8 @@ function ResumeDocument({ user }: { user: User }) {
       <label className="cv-jump">{t.outline}<select value={active} onChange={e => jump(e.target.value as Section)}>{order.map(s => <option key={s} value={s}>{title(s)}</option>)}</select></label>
       <div className="cv-save"><button type="submit" className="primary" disabled={disabled} aria-label={busy ? t.saving : label('Simpan resume')}><Save size={16} aria-hidden="true" />{busy ? t.saving : label('Simpan')}</button>
         {dirty && !feedback && <small>{t.draft}</small>}
-        {feedback && <p role={notice === 'saved' ? 'status' : 'alert'}>{feedback}</p>}
-        {(notice === 'saveError' || notice === 'reloadError') && <button type="button" disabled={disabled} onClick={reload}>{label('Muat versi terbaru')}</button>}
+        {feedback && <p role={notice === 'saved' || notice === 'unchanged' ? 'status' : 'alert'}>{feedback}</p>}
+        {(notice === 'saveError' || notice === 'conflict' || notice === 'reloadError') && <button type="button" disabled={disabled} onClick={reload}>{label('Muat versi terbaru')}</button>}
       </div>
     </aside>
     <article className="cv-document">
@@ -166,7 +182,7 @@ function ResumeDocument({ user }: { user: User }) {
         {items[key].length === 0 ? <p className="cv-empty">{t.emptyItems}</p> : <ol className="cv-entries">{items[key].map((item, i) => {
           const [a, b, period] = fields[key], name = text(item[a[0]]) || t.untitled
           const details = [text(item[b[0]]), text(item.city_country), key === 'educations' && text(item.gpa) && label('IPK') + ' ' + text(item.gpa)].filter(Boolean)
-          return <li key={String(item.id)}>{editing(key, i) ? <div className="cv-entry-edit">
+          return <li key={resumeItemKey(item, i)}>{editing(key, i) ? <div className="cv-entry-edit">
             <fieldset className="cv-fields" disabled={disabled} data-resume-editor><legend>{title(key)} {i + 1}</legend>{fields[key].map(([field, name]) => {
               const set = (value: string) => { mark(); setItems(prev => ({ ...prev, [key]: prev[key].map((entry, index) => index === i ? { ...entry, [field]: field === 'bullet_points' ? value.split('\n') : value } : entry) })) }
               return <label key={field} className={field === 'bullet_points' ? 'cv-wide' : undefined}>{label(name)}{field === 'bullet_points'

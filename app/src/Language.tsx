@@ -6,6 +6,15 @@ export type Locale = 'id' | 'en' | 'ja' | 'ko'
 export const LanguageContext = createContext<Locale>('id')
 
 const english: Record<string, string> = {
+  "Data berubah di perangkat lain atau sudah tidak tersedia. Muat ulang versi terbaru sebelum menyimpan lagi.": "Data changed on another device or is no longer available. Reload the latest version before saving again.",
+  "Tidak ada perubahan untuk disimpan.": "No changes to save.",
+  "Hasil penyimpanan belum terkonfirmasi. Muat ulang versi terbaru sebelum mencoba lagi.": "The save outcome could not be confirmed. Reload the latest version before trying again.",
+  "Hasil penyimpanan belum terkonfirmasi. CV yang diunggah tetap disimpan di Drive. Muat ulang versi terbaru sebelum mencoba lagi.": "The save outcome could not be confirmed. The uploaded CV remains in Drive. Reload the latest version before trying again.",
+  "Permintaan ganti nama dikirim, tetapi hasilnya belum dapat dipastikan. Muat ulang sebelum mencoba lagi.": "Rename was requested, but its outcome could not be verified. Reload before trying again.",
+  "Nama perusahaan tersimpan. Penyimpanan deskripsi belum terkonfirmasi. Muat ulang sebelum mencoba lagi.": "Company name saved. The description save could not be confirmed. Reload before trying again.",
+  "Penyimpanan deskripsi perusahaan belum terkonfirmasi. Muat ulang sebelum mencoba lagi.": "The company description save could not be confirmed. Reload before trying again.",
+  "Lamaran tersimpan. Penyimpanan deskripsi perusahaan belum terkonfirmasi. Muat ulang sebelum mencoba lagi.": "Application saved. The company description save could not be confirmed. Reload before trying again.",
+  "Muat profil perusahaan sebelum mengubah deskripsi.": "Load the company profile before editing its description.",
   ...englishMessages,
   "Hapus": "Delete",
   "Hapus tahapan ini?": "Delete this stage?",

@@ -1,4 +1,7 @@
 import { supabase } from './client'
+import { EditConflict, WriteUnverified, normalizedText, sameValue, versionedPatch, type ServerRow } from './editPatch'
+export { EditConflict } from './editPatch'
+export class ApplicationWriteRejected extends Error {}
 
 export const statuses = ['Applied', 'Interview', 'Offering', 'Accepted', 'Rejected', 'No Response'] as const
 export type Status = typeof statuses[number]
@@ -29,6 +32,8 @@ export interface Fields {
 }
 
 export interface Application extends Fields {
+  // Exact database values behind UI aliases/defaults; never used as a write payload.
+  source: ServerRow
   id: string
   created_at: string
   updated_at: string | null
@@ -58,7 +63,7 @@ export function newFields(): Fields {
 const fieldNames = Object.keys(newFields()) as (keyof Fields)[]
 const stage = (status: string) => status.toLowerCase().replace(/[\s_-]/g, '')
 
-function decode(row: Record<string, unknown>): Application {
+export function decodeApplication(row: ServerRow): Application {
   const fields = newFields()
   for (const key of fieldNames) {
     if (row[key] != null) Object.assign(fields, { [key]: String(row[key]) })
@@ -76,7 +81,7 @@ function decode(row: Record<string, unknown>): Application {
     if (encoded) fields.job_portal_custom = encoded[2] ?? ''
   }
   return {
-    ...fields, id: String(row.id), created_at: String(row.created_at),
+    ...fields, source: row, id: String(row.id), created_at: String(row.created_at),
     updated_at: row.updated_at ? String(row.updated_at) : null,
     follow_up_read: row.follow_up_read === true,
     cv_file_url: typeof row.cv_file_url === 'string' ? row.cv_file_url : null,
@@ -96,7 +101,7 @@ export async function listApplications(owner: string, signal: AbortSignal) {
       .order('created_at', { ascending: false }).order('id')
       .range(rows.length, rows.length + pageSize - 1).abortSignal(signal)
     if (error) throw error
-    rows.push(...data.map(decode))
+    rows.push(...data.map(decodeApplication))
     if (data.length < pageSize) return rows
   }
 }
@@ -104,8 +109,12 @@ export async function listApplications(owner: string, signal: AbortSignal) {
 function makePayload(fields: Fields, original: Application | null): Payload {
   const patch: Payload = {}
   for (const key of fieldNames) {
-    const value = fields[key].trim()
-    if (!original || original[key].trim() !== value) patch[key] = value || null
+    const value = normalizedText(fields[key])
+    const before = original && normalizedText(original[key])
+    const numeric = key === 'salary_expectation' || key === 'salary_offered'
+    const equivalent = before === value || (numeric && !!before && !!value &&
+      Number.isFinite(Number(before)) && Number.isFinite(Number(value)) && Number(before) === Number(value))
+    if (!original || !equivalent) patch[key] = value || null
   }
   if ('job_portal' in patch || 'job_portal_custom' in patch) {
     patch.job_portal = fields.job_portal
@@ -131,35 +140,77 @@ function useLegacyPortal(payload: Payload, fields: Fields) {
   return true
 }
 
-export class EditConflict extends Error {}
-
 export async function saveApplication(owner: string, id: string, fields: Fields, original: Application | null,
   cv?: { name: string | null; url: string | null }, favorite?: boolean): Promise<Application> {
   const payload = makePayload(fields, original)
   if (favorite !== undefined && (!original || original.is_favorite !== favorite)) {
     payload.is_favorite = favorite
   }
-  if (cv && (!original || original.cv_file_name !== cv.name || original.cv_file_url !== cv.url)) {
-    payload.cv_file_name = cv.name
-    payload.cv_file_url = cv.url
+  if (cv) {
+    if (!original || original.cv_file_name !== cv.name) payload.cv_file_name = cv.name
+    if (!original || original.cv_file_url !== cv.url) payload.cv_file_url = cv.url
   }
+  if (original && (original.id !== id || original.source.user_id !== owner)) throw new EditConflict()
   if (original && !Object.keys(payload).length) return original
-  if (original) payload.updated_at = new Date().toISOString()
+  // Pair guards protect the legacy portal encoding and CV link/name relationship.
+  // Status history is derived from the latest row, not from the stale form.
+  const guarded = Object.keys(payload).filter(key => key !== 'reached_stages')
+  if (original && ('cv_file_url' in payload || 'cv_file_name' in payload)) {
+    for (const key of ['cv_file_url', 'cv_file_name']) if (!guarded.includes(key)) guarded.push(key)
+  }
+  if (original && 'job_portal_custom' in payload && fields.job_portal === original.job_portal) {
+    // Keep the exact stored portal alias when only its note is edited.
+    delete payload.job_portal
+    const encoded = typeof original.source.job_portal_custom === 'string'
+      ? /^__portal:([^|]+)(?:\|(.*))?$/s.exec(original.source.job_portal_custom) : null
+    if (encoded) {
+      const note = fields.job_portal_custom.trim()
+      payload.job_portal_custom = '__portal:' + encoded[1] + (note ? '|' + note : '')
+    }
+  }
   const legacyStatuses = ['No response', 'no_response', 'noresponse']
 
   // Retry only a schema rejection, never a write with an unknown outcome.
   for (;;) {
-    const table = supabase.from('job_applications')
-    const query = original
-      ? table.update(payload).eq('user_id', owner).eq('id', original.id)
-      : table.insert({ ...payload, id, user_id: owner })
-    const scoped = original?.updated_at ? query.eq('updated_at', original.updated_at) : query
-    const { data, error } = await scoped.select().maybeSingle()
-    if (!error) {
-      if (!data) throw new EditConflict('Lamaran berubah atau sudah dihapus. Muat versi terbaru sebelum mengedit lagi.')
-      return decode(data)
+    let result
+    try {
+      if (original) result = await versionedPatch({ table: 'job_applications', owner, id: original.id }, original.source, guarded,
+        latest => {
+          const changes: ServerRow = { ...payload }
+          if ('reached_stages' in changes) {
+            if (!Object.hasOwn(latest, 'reached_stages')) delete changes.reached_stages
+            else {
+              const history = Array.isArray(latest.reached_stages) ? latest.reached_stages : ['applied', stage(String(latest.status))]
+              changes.reached_stages = [...new Set([...history, 'applied', stage(fields.status)])]
+            }
+          }
+          // Coupled schema representations may include an unchanged field; omit it.
+          return Object.fromEntries(Object.entries(changes).filter(([key, value]) =>
+            !sameValue(latest[key], value) &&
+            !(key === 'job_portal_custom' &&
+              normalizedText(latest[key]) === normalizedText(value))))
+        })
+      else {
+        const inserted = await supabase.from('job_applications').insert({ ...payload, id, user_id: owner }).select()
+        if (!inserted.error && (![200, 201].includes(inserted.status) ||
+            !Array.isArray(inserted.data) || inserted.data.length !== 1)) throw new WriteUnverified()
+        result = { ...inserted, data: inserted.data?.[0] ?? null }
+      }
+    } catch (cause) {
+      if (cause instanceof EditConflict) throw cause
+      throw new WriteUnverified()
     }
-
+    const { data, error, status } = result
+    if (!error) {
+      // A successful HTTP response with a malformed/missing insert
+      // representation does not prove the row was never committed.
+      if (!data || data.id !== id || data.user_id !== owner) throw new WriteUnverified()
+      return decodeApplication(data)
+    }
+    // An upstream/transport failure may arrive after the transaction commits.
+    // Never retry schema conversions or delete an uploaded CV in this case.
+    if (status < 400 || status >= 500 || [408, 425, 429, 499].includes(status) ||
+        !/^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(error.code ?? '')) throw new WriteUnverified()
     const message = error.message.toLowerCase()
     if (error.code === '22P02') {
       if (message.includes('application_status_type') && fields.status === 'No Response'
@@ -187,6 +238,6 @@ export async function saveApplication(owner: string, id: string, fields: Fields,
     if (error.code === '23505') {
       throw new EditConflict('Data sudah tersimpan atau duplikat. Muat ulang daftar untuk memeriksanya.')
     }
-    throw new Error('Lamaran gagal disimpan. Periksa koneksi dan coba lagi. (' + (error.code || 'offline') + ')')
+    throw new ApplicationWriteRejected('Lamaran gagal disimpan. Periksa koneksi dan coba lagi. (' + (error.code || 'offline') + ')')
   }
 }

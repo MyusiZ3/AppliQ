@@ -3,10 +3,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { useLanguage, type Locale } from './Language'
 import { supabase } from './client'
+import { EditConflict, conflictMessage, unchangedMessage, sameValue, versionedPatch } from './editPatch'
+import { editedResumeItems, readResumeItems, resumeItemKey, resumeItemsChanged, type ResumeItem } from './resumePatch'
 import './career.css'
 
 type Row = Record<string, unknown>
-type Notice = 'saved' | 'saveFailed' | 'invalidDates' | 'invalidSalary'
+type Notice = 'saved' | 'saveFailed' | 'conflict' | 'unchanged' | 'invalidDates' | 'invalidSalary'
 const labels = {
   id: {
     title: 'Riwayat kerja', experience: 'Pengalaman', choose: 'Pilih pengalaman', untitled: 'Pengalaman tanpa judul',
@@ -70,15 +72,8 @@ const labels = {
   },
 } as const
 
-function asList(value: unknown): unknown[] {
-  if (typeof value === 'string') {
-    try { value = JSON.parse(value) } catch { return [] }
-  }
-  return Array.isArray(value) ? value : []
-}
-
 function display(value: unknown) {
-  if (Array.isArray(value)) return value.join('\n')
+  if (Array.isArray(value)) return value.filter(item => typeof item === 'string').join('\n')
   return typeof value === 'string' ? value : ''
 }
 
@@ -110,11 +105,11 @@ function invalidExperience(item: Row): 'invalidDates' | 'invalidSalary' | undefi
 }
 
 export default function Career({ user }: { user: User }) {
-  const { locale } = useLanguage()
+  const { locale, label } = useLanguage()
   const text = labels[locale]
   const [resume, setResume] = useState<Row>()
-  const [items, setItems] = useState<Row[]>([])
-  const [baseline, setBaseline] = useState('[]')
+  const [items, setItems] = useState<ResumeItem[]>([])
+  const hasDraft = useRef(false)
   const [selected, setSelected] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -137,14 +132,16 @@ export default function Career({ user }: { user: User }) {
           .abortSignal(abort.signal).maybeSingle()
         if (abort.signal.aborted) return
         if (error) throw error
-        const list = asList(data?.experiences).filter((item): item is Row => !!item &&
-          typeof item === 'object' && !Array.isArray(item)).map(item => ({ ...item, id: item.id ?? crypto.randomUUID() }))
+        const list = readResumeItems(data?.experiences)
         setResume(data ?? { full_name: String(user.user_metadata.full_name || ''), email: user.email ?? '' })
         setItems(list)
-        setBaseline(JSON.stringify(list))
+        hasDraft.current = true
         setSelected(0)
       } catch {
-        if (!abort.signal.aborted) { setResume(undefined); setLoadError(true) }
+        if (!abort.signal.aborted) {
+          if (!hasDraft.current) setResume(undefined)
+          setLoadError(true)
+        }
       } finally { if (!abort.signal.aborted) setLoading(false) }
     }
     void load()
@@ -153,7 +150,7 @@ export default function Career({ user }: { user: User }) {
 
   const activeIndex = Math.min(selected, Math.max(0, items.length - 1))
   const active = items[activeIndex]
-  const dirty = JSON.stringify(items) !== baseline
+  const dirty = resumeItemsChanged(resume?.experiences, items)
 
   useEffect(() => {
     const target = pendingFocus.current
@@ -187,7 +184,7 @@ export default function Career({ user }: { user: User }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!resume || lock.current) return
+    if (!resume || loading || lock.current) return
     // The directory shows one editor at a time. Enforce the original input
     // constraints on every draft entry, including currently hidden ones.
     const invalid = items.findIndex(item => !!invalidExperience(item))
@@ -201,19 +198,23 @@ export default function Career({ user }: { user: User }) {
     lock.current = true
     setBusy(true)
     setNotice(undefined)
-    const changes = { experiences: items, updated_at: new Date().toISOString() }
     try {
-      const table = supabase.from('user_resumes')
-      const saved = typeof resume.id === 'string'
-      let request = saved ? table.update(changes).eq('user_id', user.id) : table.insert({ ...changes, user_id: user.id })
-      if (saved && typeof resume.updated_at === 'string') request = request.eq('updated_at', resume.updated_at)
-      const { data: next, error } = await request.select('*').maybeSingle()
+      const exists = typeof resume.id === 'string'
+      const experiences = editedResumeItems(resume.experiences, items)
+      if (exists && sameValue(resume.experiences, experiences)) { setLoadError(false); setNotice('unchanged'); return }
+      const changes = { experiences: experiences ?? [] }
+      const { data: next, error } = exists
+        ? await versionedPatch({ table: 'user_resumes', owner: user.id, id: String(resume.id) },
+          resume, ['experiences'], () => changes)
+        : await supabase.from('user_resumes').insert({ ...changes, updated_at: new Date().toISOString(), user_id: user.id })
+          .select('*').maybeSingle()
       if (error || !next) throw error ?? new Error()
       setResume(next)
-      setBaseline(JSON.stringify(items))
+      setLoadError(false)
+      setItems(readResumeItems(next.experiences))
       setNotice('saved')
-    } catch {
-      setNotice('saveFailed')
+    } catch (cause) {
+      setNotice(cause instanceof EditConflict ? 'conflict' : 'saveFailed')
     } finally {
       lock.current = false
       setBusy(false)
@@ -235,9 +236,14 @@ export default function Career({ user }: { user: User }) {
         <button type="button" className="secondary career-add" ref={addButton} disabled={busy} onClick={add}><Plus aria-hidden="true" />{text.add}</button>
         <button type="submit" className="primary career-save" disabled={busy}>{busy ? text.saving : text.save}</button>
       </div>
-      <p role="status" className="career-status" data-error={notice === 'saveFailed' || notice === 'invalidDates' || notice === 'invalidSalary'}>
-        {notice ? text[notice] : dirty ? text.dirty : ''}
+      <p role="status" className="career-status" data-error={loadError || notice === 'saveFailed' || notice === 'conflict' || notice === 'invalidDates' || notice === 'invalidSalary'}>
+        {loadError ? text.loadFailed : notice === 'conflict' ? label(conflictMessage) : notice === 'unchanged' ? label(unchangedMessage)
+          : notice ? text[notice] : dirty ? text.dirty : ''}
       </p>
+      {(loadError || notice === 'conflict' || notice === 'saveFailed') && <button type="button" className="secondary" disabled={busy}
+        onClick={() => { if (!dirty || window.confirm(label('Buang perubahan yang belum disimpan?'))) setRevision(value => value + 1) }}>
+        {text.retry}
+      </button>}
     </header>
 
     {active ? <div className="career-composition">
@@ -251,7 +257,7 @@ export default function Career({ user }: { user: User }) {
             const title = display(item.position) || display(item.company_or_project) || text.untitled
             const company = display(item.position) ? display(item.company_or_project) : ''
             const period = experiencePeriod(item, locale, text.present)
-            return <li key={String(item.id) + ':' + index}>
+            return <li key={resumeItemKey(item, index)}>
               <button type="button" className="career-item" aria-pressed={index === activeIndex} disabled={busy}
                 onClick={() => setSelected(index)}>
                 <span className="career-item-copy">
@@ -268,7 +274,7 @@ export default function Career({ user }: { user: User }) {
         <label className="fields career-picker">
           <span>{text.choose}</span>
           <select value={activeIndex} onChange={event => setSelected(Number(event.target.value))} disabled={busy}>
-            {items.map((item, index) => <option key={String(item.id) + ':' + index} value={index}>
+            {items.map((item, index) => <option key={resumeItemKey(item, index)} value={index}>
               {[display(item.position), display(item.company_or_project)].filter(Boolean).join(' · ') || text.untitled}
             </option>)}
           </select>

@@ -5,8 +5,9 @@ import { CompanyAvatar, type DriveIndex } from './Avatars'
 import type { Application } from './applications'
 import { supabase } from './client'
 import { imageFromLink, renameCompanyLogo, saveCompanyLogo } from './companyLogos'
+import { EditConflict, normalizedText } from './editPatch'
+import { changeCompanyAbout, readCompany, renameCompanyProfile, RenameUnverified, type Company } from './companyEdits'
 
-type Company = { id: string; name: string; about: string | null }
 type CompanyFilter = 'all' | 'linked' | 'unlinked'
 type CompanyOrder = 'name-asc' | 'name-desc' | 'applications'
 const companyPageSize = 12
@@ -168,6 +169,8 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
   }, [editError])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const saveLock = useRef(false)
+  const [reloadRequired, setReloadRequired] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<CompanyFilter>('all')
@@ -190,6 +193,7 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
     resetLogo()
     setEditing(undefined)
     setEditError('')
+    setReloadRequired(false)
     setDirty(false)
     return true
   }
@@ -221,8 +225,9 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editing || busy) return
-    const data = new FormData(event.currentTarget)
+    if (!editing || busy || saveLock.current || reloadRequired) return
+    const form = event.currentTarget
+    const data = new FormData(form)
     const name = String(data.get('name') ?? '').trim()
     const about = String(data.get('about') ?? '').trim()
     const file = data.get('logo-file')
@@ -230,52 +235,92 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
     const hasLogo = (file instanceof File && file.size > 0) || !!link
     if (!name) return setEditError('Masukkan nama perusahaan.')
     if (hasLogo && !token) return setEditError('Hubungkan Google Drive untuk menyimpan logo.')
+    const rename = name !== normalizedText(editing.name)
+    const editAbout = about !== normalizedText(editing.about)
+    if (!rename && !editAbout && !hasLogo) {
+      resetLogo(); setEditing(undefined); setDirty(false); return
+    }
+    saveLock.current = true
     setBusy(true)
     setEditError('')
+    let canonical = editing
+    let renamed = false
     let profileSaved = false
+    let logoNotice = ''
+    function showCanonical(row: Company, retainAbout = false) {
+      setProfiles(list => list.map(item => item.id === row.id ? row : item)
+        .sort((a, b) => a.name.localeCompare(b.name, 'id')))
+      // A partial success must never retry the already committed rename.
+      setEditing(retainAbout ? { ...row, about: editing!.about } : row)
+      const nameInput = form.elements.namedItem('name') as HTMLInputElement | null
+      const aboutInput = form.elements.namedItem('about') as HTMLTextAreaElement | null
+      if (nameInput) nameInput.value = row.name
+      if (aboutInput && !retainAbout) aboutInput.value = row.about ?? ''
+    }
     try {
-      const { error } = await supabase.rpc('edit_company_profile', {
-        old_name: editing.name, new_name: name, new_about: about || null, update_about: true,
-      })
-      if (error) throw error
-      profileSaved = true
-      let logoNotice = ''
-      if (key(name) !== key(editing.name)) {
-        try {
-          await renameCompanyLogo(owner, editing.name, name, token)
-          if (!token) logoNotice = 'Profil tersimpan. Hubungkan Drive untuk memindahkan logo ke nama baru di perangkat lain.'
-          onLogoSaved()
-        } catch {
-          logoNotice = 'Profil tersimpan, tetapi logo belum ikut berganti nama di Drive.'
+      if (rename) {
+        canonical = await renameCompanyProfile(owner, editing, name)
+        renamed = true
+        profileSaved = true
+        showCanonical(canonical, editAbout)
+        onChange()
+        if (key(canonical.name) !== key(editing.name)) {
+          try {
+            await renameCompanyLogo(owner, editing.name, canonical.name, token)
+            if (!token) logoNotice = 'Profil tersimpan. Hubungkan Drive untuk memindahkan logo ke nama baru di perangkat lain.'
+            onLogoSaved()
+          } catch {
+            logoNotice = 'Profil tersimpan, tetapi logo belum ikut berganti nama di Drive.'
+          }
         }
       }
+      if (editAbout) {
+        canonical = await changeCompanyAbout(owner, { ...canonical, about: editing.about }, about)
+        profileSaved = true
+        showCanonical(canonical)
+        onChange()
+      }
       if (hasLogo && token) {
+        // Logo-only changes never call a database write; use the current name
+        // of the same company, not an obsolete name cached on this device.
+        if (!profileSaved) {
+          canonical = await readCompany(owner, editing.id)
+          if (canonical.name !== editing.name) throw new EditConflict()
+          showCanonical(canonical)
+        }
         try {
           const source = file instanceof File && file.size ? file : await imageFromLink(link, token)
-          await saveCompanyLogo(owner, name, source, token)
+          await saveCompanyLogo(owner, canonical.name, source, token)
           onLogoSaved()
           logoNotice = ''
         } catch (cause) {
           logoNotice = cause instanceof Error ? cause.message : 'Logo gagal disimpan ke Drive.'
         }
       }
-      setProfiles(list => list.map(item => item.id === editing.id
-        ? { ...item, name, about: about || null } : item).sort((a, b) => a.name.localeCompare(b.name, 'id')))
-      onChange()
       setDirty(Boolean(logoNotice && hasLogo))
       if (logoNotice && hasLogo) {
-        setEditing({ ...editing, name, about: about || null })
-        setEditError(l10n('Profil tersimpan.') + ' ' + l10n(logoNotice))
+        setEditError((profileSaved ? l10n('Profil tersimpan.') + ' ' : '') + l10n(logoNotice))
         return
       }
       resetLogo()
       setEditing(undefined)
       if (logoNotice) setError(logoNotice)
-    } catch {
-      setEditError(profileSaved
-        ? 'Profil tersimpan, tetapi logo belum tersimpan. Coba lagi dari panel ini.'
-        : 'Gagal menyimpan. Periksa koneksi dan pastikan nama belum dipakai.')
+    } catch (cause) {
+      if (renamed && editAbout) {
+        // Rename was verified, but the independent description write was not.
+        // Keep the user's description draft and the original about guard.
+        setEditError('Nama perusahaan tersimpan. Penyimpanan deskripsi belum terkonfirmasi. Muat ulang sebelum mencoba lagi.')
+        setReloadRequired(true)
+      } else if (cause instanceof EditConflict || cause instanceof RenameUnverified) {
+        setEditError(cause.message)
+        setReloadRequired(true)
+      } else {
+        setEditError(profileSaved
+          ? 'Profil tersimpan, tetapi logo belum tersimpan. Coba lagi dari panel ini.'
+          : 'Gagal menyimpan. Periksa koneksi dan pastikan nama belum dipakai.')
+      }
     } finally {
+      saveLock.current = false
       setBusy(false)
     }
   }
@@ -311,6 +356,7 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
 
   function openEditor(company: Company) {
     setEditing(company)
+    setReloadRequired(false)
     setError('')
     setEditError('')
     setDirty(false)
@@ -365,7 +411,7 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
         <header>
           <button type="button" disabled={busy} onClick={closeEditor}>{l10n("Batal")}</button>
           <h2 id="company-dialog-title">{l10n("Edit perusahaan")}</h2>
-          <button className="company-save" disabled={busy || !dirty}>{l10n(busy ? 'Proses…' : 'Simpan')}</button>
+          <button className="company-save" disabled={busy || !dirty || reloadRequired}>{l10n(busy ? 'Proses…' : 'Simpan')}</button>
         </header>
         <fieldset disabled={busy}>
           <div className="company-logo-preview">
@@ -406,6 +452,8 @@ export default function Companies({ owner, rows, index, token, onChange, onLogoS
               defaultValue={editing.about ?? ''} placeholder={l10n("Deskripsi singkat perusahaan")} /></label>
           </div>
           {editError && <p className="notice" role="alert">{l10n(editError)}</p>}
+          {reloadRequired && <button type="button" className="secondary" disabled={busy}
+            onClick={() => { if (closeEditor()) setRevision(value => value + 1) }}>{labels.retry}</button>}
         </fieldset>
       </form>}
     </dialog>

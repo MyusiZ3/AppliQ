@@ -6,7 +6,8 @@ import {
   RefreshCw, Search, Send, X,
 } from 'lucide-react'
 import type { Session, User } from '@supabase/supabase-js'
-import { listApplications, saveApplication, localDate, statuses, type Application, type Status } from './applications'
+import { listApplications, saveApplication, decodeApplication, localDate, statuses, type Application, type Status } from './applications'
+import { EditConflict, unchangedMessage } from './editPatch'
 import { appUrl, driveApprovedKey, driveAutoAttemptKey, driveConsentKey, driveReturnKey, supabase } from './client'
 import { useDriveLogos } from './companyLogos'
 import { CompanyAvatar, initials, Photo, type DriveIndex } from './Avatars'
@@ -456,16 +457,20 @@ export default function Workspace({ session }: { session: Session }) {
     setPage(1)
   }
 
-  function saved(row: Application, notice?: string) {
-    setToast(notice || (editing ? 'Perubahan tersimpan' : 'Lamaran ditambahkan'))
+  function committed(row: Application) {
     if (!editing || (status && status !== row.status)) resetFilters()
     if (row !== editing) {
       setRows(previous => [row, ...previous.filter(item => item.id !== row.id)]
         .sort((a, b) => b.applied_date.localeCompare(a.applied_date) ||
           b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id)))
     }
-    setEditing(undefined)
     if (loading || !loaded || error) void refresh()
+  }
+
+  function saved(row: Application, notice?: string) {
+    setToast(notice || (editing ? 'Perubahan tersimpan' : 'Lamaran ditambahkan'))
+    committed(row)
+    setEditing(undefined)
   }
 
   function changeFilter(value: Status | '') {
@@ -506,29 +511,27 @@ export default function Workspace({ session }: { session: Session }) {
         const updated = await saveApplication(user.id, row.id, { ...row, status: changes.status ?? row.status },
           row, undefined, changes.favorite)
         setRows(previous => previous.map(item => item.id === row.id ? updated : item))
-        setToast('Perubahan tersimpan')
+        setToast(updated === row ? unchangedMessage : 'Perubahan tersimpan')
       }
       void refresh()
-    } catch {
-      setWriteError('Perubahan gagal disimpan. Muat ulang lamaran lalu coba lagi.')
+    } catch (cause) {
+      setWriteError(cause instanceof EditConflict ? cause.message : 'Perubahan gagal disimpan. Muat ulang lamaran lalu coba lagi.')
     } finally {
       setMutation(undefined)
     }
   }
 
   async function markFollowUps(items: Application[]) {
-    const ids = items.map(row => row.id)
-    const updated = new Date().toISOString()
+    const ids = [...new Set(items.filter(row => !row.follow_up_read).map(row => row.id))]
     for (let i = 0; i < ids.length; i += 100) {
       const { data, error } = await supabase.from('job_applications')
-        .update({ follow_up_read: true, updated_at: updated })
-        .eq('user_id', user.id).in('id', ids.slice(i, i + 100)).select('id')
+        .update({ follow_up_read: true }).eq('follow_up_read', false)
+        .eq('user_id', user.id).in('id', ids.slice(i, i + 100)).select('*')
       if (error) throw error
-      const saved = new Set(data.map(row => row.id))
-      setRows(previous => previous.map(row => saved.has(row.id)
-        ? { ...row, follow_up_read: true, updated_at: updated } : row))
+      const saved = new Map(data.map(row => [row.id, decodeApplication(row)]))
+      setRows(previous => previous.map(row => saved.get(row.id) ?? row))
     }
-    void refresh()
+    if (ids.length) void refresh()
   }
 
   const sectionLabel = tr(section.label, section.english)
@@ -784,7 +787,7 @@ export default function Workspace({ session }: { session: Session }) {
       onLogoSaved={() => setDriveVersion(value => value + 1)}
       onDelete={editing ? () => changeApplication(editing, { remove: true }) : undefined}
       deleting={!!mutation} deleteError={l10n(writeError)}
-      onSaved={saved} onClose={() => setEditing(undefined)}
+      onSaved={saved} onCommitted={committed} onClose={() => setEditing(undefined)}
       onReload={() => { setEditing(undefined); void refresh() }} />}
     {toast && <div className="toast" role="status"><Check />{l10n(toast)}</div>}
   </div></LanguageContext.Provider>

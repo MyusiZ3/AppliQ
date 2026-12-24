@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Download, Pencil, Plus, Search, Trash2, UserRound, Video, X } from 'lucide-react'
 import type { Application } from './applications'
 import { supabase } from './client'
+import { EditConflict, conflictMessage, changedFields, normalizedText, sameValue } from './editPatch'
 import { publicLink } from './jobImport'
 
 export type Stage = {
@@ -13,7 +14,7 @@ export type Stage = {
   interviewer_name: string | null
   meeting_link: string | null
   notes: string | null
-  result: string
+  result: string | null
 }
 
 const results = ['Waiting', 'Lolos', 'Gagal', 'Diterima']
@@ -202,7 +203,7 @@ export function isWaitingStageResult(result?: string | null) {
   return ['waiting', 'pending', 'menunggu'].includes((result ?? '').trim().toLowerCase())
 }
 
-function stageTone(result: string) {
+function stageTone(result: string | null) {
   const key = (result ?? '').trim().toLowerCase()
   if (isWaitingStageResult(result)) return 'waiting'
   if (['lolos', 'selesai', 'passed', 'done', 'diterima', 'offering', 'accepted'].includes(key)) return 'positive'
@@ -343,6 +344,7 @@ export default function Agenda({ owner, rows, onAddApplication }: {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const saveLock = useRef(false)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   useEffect(() => {
@@ -379,7 +381,7 @@ export default function Agenda({ owner, rows, onAddApplication }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || saveLock.current) return
     setError('')
     const fields = new FormData(event.currentTarget)
     const value = (name: string) => String(fields.get(name) ?? '').trim()
@@ -391,25 +393,48 @@ export default function Agenda({ owner, rows, onAddApplication }: {
       setError('Pilih lamaran, isi nama tahapan, dan gunakan tautan rapat HTTP atau HTTPS.')
       return
     }
+    saveLock.current = true
     setBusy(true)
     try {
       const changes = {
         stage_name: title, scheduled_at: time ? new Date(time).toISOString() : null,
         meeting_link: link || null, interviewer_name: value('interviewer') || null,
-        notes: value('notes') || null, result: value('result'),
+        notes: value('notes') || null, result: value('result') as string | null,
       }
       const table = supabase.from('application_logs')
-      const query = editing
-        ? table.update(changes).eq('user_id', owner).eq('id', editing.id)
-        : table.insert({ ...changes, id: crypto.randomUUID(), application_id: app, user_id: owner })
-      const { data, error } = await query.select('id').maybeSingle()
-      if (error || !data) throw error ?? new Error()
+      let query
+      if (editing) {
+        // datetime-local is minute precision. Merely opening the form must not
+        // truncate seconds/milliseconds or convert an untouched null.
+        if (time === formTime(editing.scheduled_at)) changes.scheduled_at = editing.scheduled_at
+        // A legacy null result renders the default Waiting option; retain it
+        // unless the user actually selects a different result.
+        if (changes.result === (editing.result ?? 'Waiting')) changes.result = editing.result
+        const patch = changedFields(editing, changes, (before, after) =>
+          sameValue(before, after) || normalizedText(before) === normalizedText(after))
+        if (!Object.keys(patch).length) { setEditing(undefined); return }
+        query = table.update(patch).eq('user_id', owner).eq('id', editing.id)
+          .eq('application_id', editing.application_id)
+        // application_logs has no updated_at column. Atomic comparisons on
+        // changed fields are necessary to prevent a lost edit without a migration.
+        for (const field of Object.keys(patch) as (keyof typeof changes)[]) {
+          const previous = editing[field]
+          query = previous === null ? query.is(field, null) : query.eq(field, previous)
+        }
+      } else {
+        query = table.insert({ ...changes, id: crypto.randomUUID(), application_id: app, user_id: owner })
+      }
+      const { data, error } = await query.select('id,application_id,stage_name,scheduled_at,interviewer_name,meeting_link,notes,result').maybeSingle()
+      if (error) throw error
+      if (!data) throw new EditConflict()
+      setStages(previous => [data, ...previous.filter(item => item.id !== data.id)])
       setEditing(undefined)
       setRevision(value => value + 1)
       window.dispatchEvent(new Event('appliq-agenda-change'))
-    } catch {
-      setError('Tahapan gagal disimpan. Periksa koneksi dan coba lagi.')
+    } catch (cause) {
+      setError(cause instanceof EditConflict ? cause.message : 'Tahapan gagal disimpan. Periksa koneksi dan coba lagi.')
     } finally {
+      saveLock.current = false
       setBusy(false)
     }
   }
@@ -443,7 +468,7 @@ export default function Agenda({ owner, rows, onAddApplication }: {
   ]
   for (const stage of stages) {
     const application = applications.get(stage.application_id)
-    const terms = [stage.stage_name, stage.interviewer_name, stage.result, l10n(stage.result),
+    const terms = [stage.stage_name, stage.interviewer_name, stage.result, l10n(stage.result ?? ''),
       application?.company_name, application?.position_title]
     if (!terms.some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))) continue
     const time = Date.parse(stage.scheduled_at ?? '')
@@ -528,7 +553,12 @@ export default function Agenda({ owner, rows, onAddApplication }: {
             <label className="wide">{l10n("Catatan")}<textarea name="notes" rows={3} defaultValue={editing?.notes ?? ''} /></label>
           </div>
         </fieldset>
-        {error && <p className="notice" role="alert">{l10n(error)}</p>}
+        {error && <p className="notice" role="alert">{l10n(error)}
+          {error === conflictMessage && <button type="button" className="secondary" disabled={busy}
+            onClick={() => { if (window.confirm(l10n('Buang perubahan yang belum disimpan?'))) {
+              setEditing(undefined); setRevision(value => value + 1)
+            } }}>{labels.retry}</button>}
+        </p>}
         <footer>
           <button type="button" className="secondary" onClick={closeEditor} disabled={busy}>{labels.cancel}</button>
           <button className="primary" disabled={busy}>{labels.save}</button>
@@ -568,7 +598,7 @@ export default function Agenda({ owner, rows, onAddApplication }: {
                     <div className="agenda-event-copy">
                       <div className="agenda-event-title">
                         <strong>{stage.stage_name}</strong>
-                        <span className="agenda-result" data-tone={stageTone(stage.result)}>{l10n(stage.result)}</span>
+                        <span className="agenda-result" data-tone={stageTone(stage.result)}>{l10n(stage.result ?? '')}</span>
                       </div>
                       {application && <p>{application.company_name} {'·'} {application.position_title}</p>}
                       {stage.interviewer_name && <p className="agenda-interviewer"><UserRound aria-hidden="true" />{labels.interviewer}: {stage.interviewer_name}</p>}

@@ -2,13 +2,36 @@ import { translateError, useLanguage } from './Language'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertCircle, Check, Link2, X } from 'lucide-react'
 import {
-  type Application, type Fields, EditConflict, employmentTypes, newFields, portals,
+  type Application, type Fields, EditConflict, ApplicationWriteRejected, employmentTypes, newFields, portals,
   saveApplication, statuses, workSystems,
 } from './applications'
 import { importLink, importText, linkFields, publicLink } from './jobImport'
 import { imageFromLink, saveCompanyLogo } from './companyLogos'
 import { discardUploadedCv, driveDocumentId, uploadCv } from './driveDocuments'
 import { supabase } from './client'
+import { WriteUnverified, cvUnverifiedMessage, unchangedMessage, normalizedText } from './editPatch'
+import { changeCompanyAbout, companyNameKey, findCompany, readCompany, type Company } from './companyEdits'
+
+// A failed save response is not by itself proof that the uploaded document
+// is unreferenced. Even on a definite rejection, confirm the owner/id row
+// before cleaning up the new file. An unverifiable read preserves the file.
+async function uploadedCvUnlinked(owner: string, applicationId: string, upload: { id: string; url: string }) {
+  try {
+    const active = await supabase.auth.getSession()
+    const session = active.data.session
+    if (active.error || session?.user.id !== owner || !session.access_token) return false
+    const { data, error, status } = await supabase.from('job_applications')
+      .select('id,user_id,cv_file_url').eq('user_id', owner).eq('id', applicationId)
+      .setHeader('Authorization', 'Bearer ' + session.access_token)
+    if (error || status !== 200 || !Array.isArray(data) || data.length > 1) return false
+    if (data.length === 0) return true
+    const row = data[0]
+    if (row.id !== applicationId || row.user_id !== owner) return false
+    const link = row.cv_file_url
+    return link === null || (typeof link === 'string' &&
+      link !== upload.url && driveDocumentId(link) !== upload.id && !link.includes(upload.id))
+  } catch { return false }
+}
 
 interface Props {
   owner: string
@@ -18,13 +41,14 @@ interface Props {
   onLogoSaved: () => void
   onClose: () => void
   onSaved: (row: Application, notice?: string) => void
+  onCommitted?: (row: Application) => void
   onDelete?: () => Promise<void>
   deleting: boolean
   deleteError: string
   onReload: () => void
 }
 
-export default function Editor({ owner, original, rows, driveToken, onLogoSaved, onClose, onSaved, onReload, onDelete, deleting, deleteError }: Props) {
+export default function Editor({ owner, original, rows, driveToken, onLogoSaved, onClose, onSaved, onCommitted, onReload, onDelete, deleting, deleteError }: Props) {
   const { locale, label: l10n } = useLanguage()
   const dialog = useRef<HTMLDialogElement>(null)
   const [id] = useState(() => original?.id ?? crypto.randomUUID())
@@ -46,24 +70,32 @@ export default function Editor({ owner, original, rows, driveToken, onLogoSaved,
   const [logoLink, setLogoLink] = useState('')
   const [companyAbout, setCompanyAbout] = useState('')
   const [aboutTouched, setAboutTouched] = useState(false)
+  const [aboutSnapshot, setAboutSnapshot] = useState<{ key: string; company: Company | null }>()
+  const [aboutFailed, setAboutFailed] = useState(false)
+  const [aboutRetry, setAboutRetry] = useState(0)
+  const selectedCompanyKey = companyNameKey(form.company_name)
+  const saveLock = useRef(false)
   const [favorite, setFavorite] = useState(original?.is_favorite ?? false)
 
   useEffect(() => () => pendingImport.current?.abort(), [])
 
   useEffect(() => {
-    if (aboutTouched) return
-    const name = form.company_name.trim().replace(/\s+/g, ' ').toLowerCase()
-    if (!name) { setCompanyAbout(''); return }
+    setAboutSnapshot(undefined)
+    setAboutFailed(false)
+    setAboutTouched(false)
+    setCompanyAbout('')
+    if (!selectedCompanyKey) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      void supabase.from('company_profiles').select('about').eq('user_id', owner)
-        .eq('name_key', name).abortSignal(controller.signal).maybeSingle()
-        .then(({ data, error }) => {
-          if (!controller.signal.aborted && !error) setCompanyAbout(data?.about ?? '')
-        })
+      void findCompany(owner, selectedCompanyKey, controller.signal).then(company => {
+        if (!controller.signal.aborted) {
+          setCompanyAbout(company?.about ?? '')
+          setAboutSnapshot({ key: selectedCompanyKey, company })
+        }
+      }).catch(() => { if (!controller.signal.aborted) setAboutFailed(true) })
     }, 250)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [aboutTouched, form.company_name, owner])
+  }, [selectedCompanyKey, owner, aboutRetry])
 
   useEffect(() => {
     const node = dialog.current!
@@ -159,7 +191,7 @@ export default function Editor({ owner, original, rows, driveToken, onLogoSaved,
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy || deleting || importing) return
+    if (busy || deleting || importing || saveLock.current || error instanceof EditConflict) return
     if (!form.company_name.trim() || !form.position_title.trim()) {
       setError(new Error('Isi nama perusahaan dan posisi.'))
       return
@@ -172,6 +204,9 @@ export default function Editor({ owner, original, rows, driveToken, onLogoSaved,
       setError(new Error('Sambungkan Google Drive untuk mengunggah berkas. Buka menu Google Drive lalu kembali ke form.'))
       return
     }
+    const editAbout = aboutTouched && aboutSnapshot?.key === selectedCompanyKey &&
+      normalizedText(companyAbout) !== normalizedText(aboutSnapshot.company?.about)
+    saveLock.current = true
     setBusy(true)
     setError(null)
     let uploadedCv: Awaited<ReturnType<typeof uploadCv>> | undefined
@@ -182,15 +217,21 @@ export default function Editor({ owner, original, rows, driveToken, onLogoSaved,
         : removeCv ? { name: null, url: null } : undefined
       row = await saveApplication(owner, id, form, original, cv, favorite)
       const notices: string[] = []
-      if (aboutTouched) {
+      let aboutFailure = false
+      if (editAbout && aboutSnapshot) {
         try {
-          const { error: aboutError } = await supabase.rpc('edit_company_profile', {
-            old_name: form.company_name.trim(), new_name: form.company_name.trim(),
-            new_about: companyAbout.trim() || null, update_about: true,
-          })
-          if (aboutError) throw aboutError
+          // Resolve the actual linked company after successful application
+          // persistence. A no-op application save may have an old company_id.
+          const { data: linked, error: linkError } = await supabase.from('job_applications')
+            .select('company_id').eq('user_id', owner).eq('id', row.id).maybeSingle()
+          if (linkError || typeof linked?.company_id !== 'string') throw new EditConflict()
+          const current = await readCompany(owner, linked.company_id)
+          if (companyNameKey(current.name) !== selectedCompanyKey) throw new EditConflict()
+          const baseline = aboutSnapshot.company
+          if (baseline ? baseline.id !== current.id : current.about !== null) throw new EditConflict()
+          await changeCompanyAbout(owner, baseline ?? { ...current, about: null }, companyAbout)
         } catch {
-          notices.push('Tentang perusahaan belum tersimpan.')
+          aboutFailure = true
         }
       }
       if (logoFile || logoLink.trim()) {
@@ -209,13 +250,33 @@ export default function Editor({ owner, original, rows, driveToken, onLogoSaved,
           catch { notices.push('CV lama belum terhapus dari Google Drive.') }
         }
       }
-      onSaved(row, notices.map(message => translateError(locale, message)).join(' '))
-    } catch (reason) {
-      if (!row && uploadedCv && driveToken) {
-        await discardUploadedCv(uploadedCv.id, driveToken).catch(() => {})
+      if (aboutFailure) {
+        // The application and independent Drive work may already have committed.
+        // Keep the description draft visible, publish the real saved application
+        // to the list, and prevent duplicate app writes/uploads on retry.
+        if (row !== original) onCommitted?.(row)
+        const message = row === original
+          ? 'Penyimpanan deskripsi perusahaan belum terkonfirmasi. Muat ulang sebelum mencoba lagi.'
+          : 'Lamaran tersimpan. Penyimpanan deskripsi perusahaan belum terkonfirmasi. Muat ulang sebelum mencoba lagi.'
+        setError(new EditConflict([translateError(locale, message), ...notices.map(note => translateError(locale, note))].join(' ')))
+        setBusy(false)
+        return
       }
-      setError(reason instanceof Error ? reason : new Error('Gagal menyimpan lamaran. Coba lagi.'))
+      const unchanged = row === original && !editAbout && !logoFile && !logoLink.trim() && !deleteCvFromDrive
+      onSaved(row, unchanged ? unchangedMessage : notices.map(message => translateError(locale, message)).join(' '))
+    } catch (reason) {
+      let failure = reason
+      if (!row && uploadedCv && driveToken) {
+        const confirmedNoWrite = reason instanceof ApplicationWriteRejected ||
+          (reason instanceof EditConflict && !(reason instanceof WriteUnverified))
+        if (confirmedNoWrite && await uploadedCvUnlinked(owner, id, uploadedCv)) {
+          await discardUploadedCv(uploadedCv.id, driveToken).catch(() => {})
+        } else failure = new WriteUnverified(cvUnverifiedMessage)
+      }
+      setError(failure instanceof Error ? failure : new Error('Gagal menyimpan lamaran. Coba lagi.'))
       setBusy(false)
+    } finally {
+      saveLock.current = false
     }
   }
 
@@ -302,9 +363,12 @@ Terima kasih atas waktunya.`
             <datalist id="companies">{[...new Set(rows.map(r => r.company_name))].map(v => <option key={v} value={v}/>)}</datalist>
           </label>
           <label className="wide">{l10n("Tentang perusahaan")}
-            <textarea value={companyAbout} maxLength={2000} rows={3}
+            <textarea value={aboutSnapshot?.key === selectedCompanyKey ? companyAbout : ''} maxLength={2000} rows={3}
+              disabled={!aboutSnapshot || aboutSnapshot.key !== selectedCompanyKey}
               onChange={event => { setCompanyAbout(event.target.value); setAboutTouched(true); setDirty(true) }}
-              placeholder={l10n("Opsional, untuk profil perusahaan")} />
+              placeholder={l10n(aboutSnapshot?.key === selectedCompanyKey ? "Opsional, untuk profil perusahaan" : "Muat profil perusahaan sebelum mengubah deskripsi.")} />
+            {aboutFailed && <button type="button" className="secondary" disabled={busy}
+              onClick={() => setAboutRetry(value => value + 1)}>{l10n("Muat ulang")}</button>}
           </label>
           <label className="wide">{l10n("Logo perusahaan dari file")}
             <input type="file" accept=".png,.webp,.jpeg,.jpg,.gif,image/png,image/webp,image/jpeg,image/gif"
@@ -361,7 +425,7 @@ Terima kasih atas waktunya.`
       {deleteError && <p className="notice" role="alert">{deleteError}</p>}
       <footer>
         {onDelete && <button className="secondary danger delete-application" type="button"
-          disabled={busy || deleting} onClick={() => void onDelete()}>{l10n("Hapus lamaran")}</button>}
+          disabled={busy || deleting || error instanceof EditConflict} onClick={() => void onDelete()}>{l10n("Hapus lamaran")}</button>}
         <button type="button" className="secondary" onClick={() => close()} disabled={busy || deleting}>{l10n("Batal")}</button>
         <button className="primary" disabled={busy || deleting || importing || error instanceof EditConflict}>
           {!busy && <Check />}{l10n(busy ? 'Menyimpan…' : original ? 'Simpan perubahan' : 'Simpan lamaran')}

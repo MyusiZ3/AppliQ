@@ -4,6 +4,7 @@ import type { User } from '@supabase/supabase-js'
 import { readBrowserLocale, translate, type Locale } from './Language'
 import { driveApprovedKey, driveAutoAttemptKey, driveConsentKey, supabase } from './client'
 import { AccountConfirmationDialog } from './AccountConfirmationDialog'
+import { EditConflict, conflictMessage, unchangedMessage, normalizedText, versionedPatch, type ServerRow } from './editPatch'
 
 export type Preferences = { theme: 'light' | 'dark' | 'mono'; language: Locale; notifications: boolean }
 export const preferenceKey = (owner: string) => 'appliq-preferences:' + owner
@@ -27,7 +28,7 @@ const fields = [
   ['phone_number', 'Telepon', 'Phone'], ['target_role', 'Posisi yang dituju', 'Target role'],
 ] as const
 type ProfileField = typeof fields[number][0]
-const profileColumns = fields.map(([key]) => key).join(',')
+const profileColumns = ['id', ...fields.map(([key]) => key), 'updated_at'].join(',')
 type Profile = Partial<Record<ProfileField, string | null>>
 
 function hasProfileField(profile: Profile, key: ProfileField) {
@@ -59,8 +60,10 @@ const profileMessages = {
   saveFailed: ['Profil gagal disimpan.', 'Could not save profile.'],
   saved: ['Profil tersimpan.', 'Profile saved.'],
   nameRequired: ['Nama lengkap wajib diisi.', 'Full name is required.'],
+  unchanged: [unchangedMessage, 'No changes to save.'],
 } as const
 const profileProblems = {
+  conflict: [conflictMessage, 'Data changed on another device or is no longer available. Reload the latest version before saving again.'],
   missing: ['Profil belum tersedia atau tidak dapat diakses oleh akun ini. Muat ulang atau masuk kembali.', 'The profile is missing or not visible to this account. Reload or sign in again.'],
   auth: ['Sesi akun tidak valid. Masuk kembali lalu coba lagi.', 'Your session is invalid or expired. Sign in again, then retry.'],
   denied: ['Akses ke profil ditolak oleh server. Periksa izin akun.', 'The server denied profile access. Check account permissions.'],
@@ -244,6 +247,7 @@ export function Settings({ user, preferences, onPreferences, onName }: {
   const latestPreferences = useRef(preferences)
   latestPreferences.current = preferences
   const [profile, setProfile] = useState<Profile>()
+  const profileSnapshot = useRef<ServerRow | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const mutationLock = useRef(false)
   const deleteIntent = useRef<{ owner: string } | null>(null)
@@ -261,6 +265,7 @@ export function Settings({ user, preferences, onPreferences, onName }: {
   useEffect(() => {
     const controller = new AbortController()
     setProfileLoading(true)
+    profileSnapshot.current = undefined
     async function loadProfile() {
       try {
         let result = await supabase.from('profiles').select(profileColumns).eq('id', user.id)
@@ -290,6 +295,7 @@ export function Settings({ user, preferences, onPreferences, onName }: {
           setMessage({ key: 'loadFailed', problem: 'schema' })
           return
         }
+        profileSnapshot.current = result.data as unknown as ServerRow
         setProfile(loaded)
         onName(loaded.full_name ?? '')
       } catch (error) {
@@ -307,7 +313,8 @@ export function Settings({ user, preferences, onPreferences, onName }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (mutationLock.current || deleteIntent.current !== null || busy || !profile) return
+    if (mutationLock.current || deleteIntent.current !== null || busy || !profile || !profileSnapshot.current) return
+    const original = profileSnapshot.current
     const form = new FormData(event.currentTarget)
     const supported = fields.map(([key]) => key).filter(key => hasProfileField(profile, key))
     if (!supported.length) return
@@ -316,13 +323,16 @@ export function Settings({ user, preferences, onPreferences, onName }: {
       setMessage({ key: 'nameRequired' })
       return
     }
+    const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => normalizedText(original[key]) !== value))
+    if (!Object.keys(changes).length) { setMessage({ key: 'unchanged' }); return }
     mutationLock.current = true
     setMessage(undefined)
     setBusy(true)
     try {
       // Auth provisions the profile. Existing profiles allow owner UPDATE, not client INSERT/upsert.
-      const { data, error, status } = await supabase.from('profiles').update(values).eq('id', user.id)
-        .select(supported.join(',')).maybeSingle()
+      const { data, error, status } = await versionedPatch({
+        table: 'profiles', owner: user.id, id: user.id, columns: ['id', ...supported, 'updated_at'].join(','),
+      }, original, Object.keys(changes), () => changes)
       if (error || !data) {
         setMessage({ key: 'saveFailed', problem: error ? profileProblem(error, status) : 'missing' })
         return
@@ -332,11 +342,12 @@ export function Settings({ user, preferences, onPreferences, onName }: {
         setMessage({ key: 'saveFailed', problem: 'schema' })
         return
       }
+      profileSnapshot.current = data
       setProfile(saved)
       if (hasProfileField(saved, 'full_name')) onName(saved.full_name ?? '')
       setMessage({ key: 'saved' })
     } catch (error) {
-      setMessage({ key: 'saveFailed', problem: profileProblem(error) })
+      setMessage({ key: 'saveFailed', problem: error instanceof EditConflict ? 'conflict' : profileProblem(error) })
     } finally {
       mutationLock.current = false
       setBusy(false)
@@ -502,8 +513,9 @@ export function Settings({ user, preferences, onPreferences, onName }: {
           {tr(profileMessages[message.key][0], profileMessages[message.key][1])}
           {message.problem && ' ' + tr(profileProblems[message.problem][0], profileProblems[message.problem][1])}
         </p>}
-        {profile && message?.key === 'saveFailed' && ['missing', 'schema'].includes(message.problem ?? '') &&
+        {profile && message?.key === 'saveFailed' && ['missing', 'schema', 'conflict'].includes(message.problem ?? '') &&
           <button type="button" className="secondary" disabled={busy} onClick={() => {
+            if (!window.confirm(translate(preferences.language, 'Buang perubahan yang belum disimpan?'))) return
             setProfile(undefined); setMessage(undefined); setRetry(value => value + 1)
           }}>{tr('Muat ulang profil', 'Reload profile')}</button>}
         <section className="settings-danger" aria-labelledby="settings-danger-title">

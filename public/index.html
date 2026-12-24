@@ -209,9 +209,6 @@
           heroBtn.setAttribute("aria-label", `Download AppliQ version ${cleanVer}`);
         }
 
-        const heroText = document.getElementById("hero-version-text");
-        if (heroText) heroText.textContent = `Download APK (v${cleanVer})`;
-
         const qrLink = document.getElementById("qr-download-link");
         if (qrLink) qrLink.href = downloadUrl;
 
@@ -308,7 +305,7 @@
       >
         <!-- Hero Card (Large 3 Col) -->
         <article
-          class="lg:col-span-3 bento-card bg-black dark:bg-[#0f0f12] text-white border-none flex flex-col md:flex-row items-center justify-between p-8 md:p-10 gap-8 min-h-[380px]"
+          class="lg:col-span-3 bento-card bg-black dark:bg-[#0f0f12] text-white border-none flex flex-col lg:flex-row items-center justify-between p-6 sm:p-8 lg:p-10 gap-8 min-h-[380px]"
         >
           <div class="max-w-[460px] z-10">
             <h1 class="text-3xl sm:text-4xl lg:text-[40px] font-black leading-[1.15] tracking-tight mb-3">
@@ -322,14 +319,14 @@
               Track every application, schedule interview alarms, copy ready-to-use HR email templates, and sync your resume to Google Drive — seamlessly in one fast, private app.
             </p>
 
-            <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-2 lg:gap-3 whitespace-nowrap">
               <a
                 id="hero-download-btn"
                 href="https://github.com/MyusiZ3/AppliQ/releases/download/v2.1.4/AppliQ-v2.1.4-release.apk"
-                class="bg-white text-black px-6 py-3.5 rounded-2xl no-underline font-extrabold inline-flex items-center gap-2.5 transition-all hover:bg-zinc-100 hover:scale-105 active:scale-95 shadow-xl shadow-white/10 text-xs sm:text-sm"
+                class="scroll-mt-24 bg-white text-black px-3 lg:px-5 h-11 lg:h-12 rounded-2xl no-underline font-extrabold inline-flex items-center gap-1.5 lg:gap-2 transition-colors hover:bg-zinc-100 text-xs lg:text-sm"
                 aria-label="Download AppliQ version 2.1.4"
               >
-                <span id="hero-version-text">Download APK (v2.1.4)</span>
+                Download APK
                 <svg
                   width="16"
                   height="16"
@@ -341,6 +338,16 @@
                   stroke-linejoin="round"
                 >
                   <path d="M7 13l5 5 5-5M12 18V6" />
+                </svg>
+              </a>
+              <a
+                href="./app/"
+                aria-label="Open AppliQ Web"
+                class="inline-flex items-center gap-1.5 lg:gap-2 rounded-2xl border border-white/30 px-3 lg:px-5 h-11 lg:h-12 text-xs lg:text-sm font-bold text-white no-underline hover:bg-white/10 transition-colors"
+              >
+                Web
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 18 18 6M6 6h12v12" />
                 </svg>
               </a>
             </div>

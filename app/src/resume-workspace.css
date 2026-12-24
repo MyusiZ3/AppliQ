@@ -1,0 +1,109 @@
+/* Document-first resume editor. All styles stay inside the Resume route. */
+.cv-workspace {
+  --cv-rule: var(--line);
+  display: grid; grid-template-columns: minmax(164px,.27fr) minmax(0,1fr);
+  gap: clamp(12px,1.8vw,24px); align-items: start; min-width: 0;
+  container: resume-editor / inline-size; color: var(--ink);
+}
+.cv-workspace :is(h2,h3,p,ul,ol,dl,dd,fieldset) { margin: 0; }
+.cv-workspace :is(button,input,textarea,select) { font-family: inherit; }
+.cv-workspace .cv-rail {
+  position: sticky; top: 12px; padding: 14px 10px 12px; min-width: 0;
+  border: 1px solid var(--cv-rule); border-radius: 15px; background: var(--surface);
+}
+.cv-workspace .cv-outline-label, .cv-workspace .cv-jump {
+  color: var(--muted); font-size: .78rem; font-weight: 650; line-height: 1.4;
+}
+.cv-workspace .cv-outline-label { padding: 0 10px 10px; }
+.cv-workspace .cv-outline { display: grid; gap: 2px; }
+.cv-workspace .cv-outline button {
+  display: flex; align-items: baseline; justify-content: flex-start; gap: 9px; text-align: start;
+  padding: 9px 10px; min-height: 38px; border-radius: 7px; border: 0; background: transparent;
+  color: var(--ink); font-size: .84rem; line-height: 1.35; font-weight: 550; cursor: pointer;
+}
+.cv-workspace .cv-outline button span { font-size: .7rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cv-workspace .cv-outline button[aria-current], .cv-workspace .cv-outline button:hover { background: var(--tint); }
+.cv-workspace .cv-jump { display: none; }
+.cv-workspace .cv-save { display: grid; gap: 8px; padding: 12px 2px 0; margin-top: 9px; border-top: 1px solid var(--cv-rule); }
+.cv-workspace .cv-save button { justify-content: center; min-height: 38px; font-size: .82rem; }
+.cv-workspace .cv-save :is(small,p) { font-size: .77rem; line-height: 1.5; overflow-wrap: anywhere; color: var(--muted); }
+.cv-workspace .cv-save p[role=alert] { color: var(--ink); }
+.cv-workspace .cv-save button:not(.primary) { border: 1px solid var(--cv-rule); border-radius: 8px; color: var(--ink); background: var(--surface); cursor: pointer; }
+.cv-workspace .cv-document { min-width: 0; padding: clamp(18px,2.5vw,36px); background: var(--surface); border: 1px solid var(--cv-rule); border-radius: 16px; overflow-wrap: anywhere; }
+.cv-workspace .cv-section { border-top: 1px solid var(--cv-rule); margin-top: 23px; padding-top: 19px; }
+.cv-workspace .cv-section-head, .cv-workspace .cv-entry-head, .cv-workspace .cv-entry-actions {
+  display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; min-width: 0;
+}
+.cv-workspace .cv-section-head { align-items: center; margin-bottom: 10px; }
+.cv-workspace .cv-section-head h2 { font-size: clamp(1.02rem,1.45vw,1.21rem); font-weight: 670; letter-spacing: -.022em; line-height: 1.35; scroll-margin-block-start: 18px; }
+.cv-workspace .cv-identity .cv-section-head h2 { font-size: .83rem; color: var(--muted); font-weight: 650; letter-spacing: 0; }
+.cv-workspace .cv-heading h3 { font-size: clamp(1.65rem,2.9vw,2.45rem); font-weight: 690; line-height: 1.13; letter-spacing: -.045em; }
+.cv-workspace .cv-heading .cv-role { font-size: 1.04rem; line-height: 1.45; margin-top: 5px; color: var(--ink); }
+.cv-workspace .cv-contact { display: flex; flex-wrap: wrap; gap: 5px 17px; padding: 0; list-style: none; margin-top: 11px; }
+.cv-workspace .cv-contact:empty { display: none; }
+.cv-workspace .cv-contact li, .cv-workspace .cv-contact a { display: inline-flex; gap: 5px; align-items: center; min-width: 0; font-size: .82rem; line-height: 1.55; color: var(--muted); }
+.cv-workspace .cv-contact svg, .cv-workspace button svg { flex-shrink: 0; }
+.cv-workspace .cv-contact a { color: var(--ink); text-underline-offset: 3px; }
+.cv-workspace .cv-prose { white-space: pre-line; font-size: .95rem; line-height: 1.67; max-width: 74ch; }
+.cv-workspace .cv-empty { font-size: .87rem; color: var(--muted); line-height: 1.5; }
+.cv-workspace .cv-entries { display: grid; gap: 0; padding: 0; list-style: none; }
+.cv-workspace .cv-entries > li + li { padding-top: 15px; margin-top: 15px; border-top: 1px solid var(--cv-rule); }
+.cv-workspace .cv-entry-head h3 { font-size: 1rem; font-weight: 650; letter-spacing: -.012em; line-height: 1.45; }
+.cv-workspace .cv-entry-head p, .cv-workspace .cv-entry-meta { font-size: .83rem; line-height: 1.55; color: var(--muted); }
+.cv-workspace .cv-entry-head p { margin-top: 2px; }
+.cv-workspace .cv-entry-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; justify-content: flex-end; }
+.cv-workspace .cv-bullets { padding-inline-start: 1.18rem; margin-top: 7px; max-width: 74ch; }
+.cv-workspace .cv-bullets li, .cv-workspace .cv-skill-list dd { font-size: .91rem; line-height: 1.62; }
+.cv-workspace .cv-bullets li + li { margin-top: 3px; }
+.cv-workspace .cv-skill-list { display: grid; gap: 9px; }
+.cv-workspace .cv-skill-list dt { font-size: .8rem; font-weight: 650; color: var(--muted); }
+.cv-workspace .cv-skill-list dd { margin-top: 2px; }
+.cv-workspace :is(.cv-edit,.cv-add,.cv-done,.cv-remove) {
+  display: inline-flex; align-items: center; justify-content: center; align-self: center; gap: 5px; min-height: 32px;
+  padding: 4px 8px; border: 1px solid transparent; background: transparent; border-radius: 7px;
+  color: var(--ink); cursor: pointer; font-size: .8rem; font-weight: 590; line-height: 1.3; white-space: nowrap;
+}
+.cv-workspace .cv-entry-meta .cv-edit { color: var(--muted); }
+.cv-workspace :is(.cv-edit,.cv-add,.cv-remove):hover { background: var(--tint); color: var(--ink); }
+.cv-workspace .cv-done { border-color: var(--cv-rule); background: var(--surface); }
+.cv-workspace .cv-entry-actions { align-items: center; margin-top: 10px; }
+.cv-workspace .cv-fields { min-width: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 14px; padding: 4px 0; border: 0; }
+.cv-workspace .cv-fields legend { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+.cv-workspace .cv-fields label { display: block; min-width: 0; color: var(--ink); font-size: .8rem; line-height: 1.4; font-weight: 600; }
+.cv-workspace .cv-wide { grid-column: 1 / -1; }
+.cv-workspace .cv-fields :is(input,textarea), .cv-workspace .cv-jump select {
+  width: 100%; min-width: 0; min-height: 40px; border-radius: 7px; border: 1px solid var(--cv-rule);
+  padding: 8px 10px; margin-top: 5px; box-shadow: none; color: var(--ink); background: var(--paper);
+  font-size: .9rem; font-weight: 450; line-height: 1.5;
+}
+.cv-workspace .cv-fields textarea { resize: vertical; }
+.cv-workspace :is(button,input,textarea,select,a,h2):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.cv-workspace .cv-fields :is(input,textarea):focus { outline: 2px solid var(--blue); outline-offset: -2px; border-color: transparent; box-shadow: none; }
+.cv-workspace button:disabled { cursor: not-allowed; opacity: .6; }
+@container resume-editor (max-width: 720px) {
+  .cv-workspace .cv-rail, .cv-workspace .cv-document { grid-column: 1 / -1; }
+  .cv-workspace .cv-rail { position: sticky; top: 6px; z-index: 1; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 10px; padding: 12px; }
+  .cv-workspace .cv-outline-label, .cv-workspace .cv-outline { display: none; }
+  .cv-workspace .cv-section-head h2, .cv-workspace .cv-fields :is(input,textarea) { scroll-margin-block-start: 122px; }
+  .cv-workspace .cv-rail:has([role=alert]) { position: static; }
+  .cv-workspace .cv-jump { display: block; min-width: 0; }
+  .cv-workspace .cv-jump select { display: block; }
+  .cv-workspace .cv-save { border: 0; padding: 0; margin: 0; max-width: 180px; }
+  .cv-workspace .cv-save button { min-height: 40px; }
+  .cv-workspace .cv-rail:has(.cv-save :is(small,p)) { align-items: start; }
+  .cv-workspace .cv-rail:has(.cv-save :is(small,p)) .cv-save { padding-top: 21px; }
+}
+@container resume-editor (max-width: 494px) {
+  .cv-workspace .cv-document { padding: 17px 15px; }
+  .cv-workspace .cv-fields { grid-template-columns: minmax(0,1fr); }
+  .cv-workspace .cv-entry-head { display: grid; gap: 0; }
+  .cv-workspace .cv-entry-meta { justify-content: flex-start; }
+  .cv-workspace .cv-save { max-width: 132px; }
+  .cv-workspace .cv-save .primary { padding-inline: 9px; white-space: normal; }
+  .cv-workspace .cv-section { margin-top: 17px; padding-top: 13px; }
+  .cv-workspace :is(.cv-edit,.cv-add,.cv-remove,.cv-done) { min-height: 36px; }
+}
+@media (forced-colors: active) {
+  .cv-workspace .cv-outline button[aria-current] { outline: 1px solid Highlight; }
+  .cv-workspace :is(button,input,textarea,select,a,h2):focus-visible { outline-color: Highlight; }
+}

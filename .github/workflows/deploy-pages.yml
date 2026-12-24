@@ -1,10 +1,11 @@
-name: Deploy Landing Page to GitHub Pages
+name: Deploy AppliQ landing page and web app
 
 on:
   push:
     branches: [ main ]
     paths:
       - 'public/**'
+      - 'app/**'
       - 'pubspec.yaml'
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
@@ -33,6 +34,24 @@ jobs:
           VERSION=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//' | cut -d'+' -f1 | tr -d '\r\n')
           echo "Injecting version: $VERSION"
           find ./public -type f -name "*.html" -exec sed -i "s/{{VERSION}}/$VERSION/g" {} +
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Build web app into public/app
+        working-directory: app
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: npm run build
 
       - name: Setup Pages
         uses: actions/configure-pages@v4

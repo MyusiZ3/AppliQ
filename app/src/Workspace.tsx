@@ -350,21 +350,8 @@ export default function Workspace({ session }: { session: Session }) {
       ? session.provider_token ?? null : null)
   const [driveVersion, setDriveVersion] = useState(0)
   const { index: logoIndex, state: driveState } = useDriveLogos(user.id, driveToken, driveVersion)
-  useEffect(() => {
-    if (driveToken || localStorage.getItem(driveApprovedKey) !== user.id) return
-    const last = Number(localStorage.getItem(driveAutoAttemptKey) ?? 0)
-    if (Date.now() - last < 15 * 60 * 1000) return
-    localStorage.setItem(driveAutoAttemptKey, String(Date.now()))
-    sessionStorage.setItem(driveConsentKey, user.id)
-    void supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: appUrl,
-        scopes: 'https://www.googleapis.com/auth/drive.file',
-        queryParams: { prompt: 'none', login_hint: user.email ?? '' },
-      },
-    })
-  }, [driveToken, user.id, user.email])
+  // ID-token login provides no Drive access token. Do not silently re-enter OAuth;
+  // the user can reconnect Drive from its dedicated consent action when needed.
   const [rows, setRows] = useState<Application[]>([])
   const [locationHash, setLocationHash] = useState(() => window.location.hash)
   const section = currentSection(locationHash)

@@ -426,3 +426,54 @@ dialog .delete-application { margin-right: auto }
   .account-confirm-phrase input:focus { outline-color: Highlight }
   .account-confirm-action { border-color: ButtonText }
 }
+
+/* Logout is a secondary session action, not account deletion. Keep the footer
+   aligned to the navigation and use the active theme instead of fixed red. */
+.workspace .sidebar-footer > .logout {
+  width: 100%; min-height: 40px; padding: 7px 12px; justify-content: flex-start; gap: 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--paper);
+  color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.35; text-align: left;
+}
+.workspace .sidebar-footer > .logout svg { width: 18px; height: 18px; flex: none; stroke-width: 1.8 }
+.workspace .sidebar-footer > .logout span { min-width: 0; overflow-wrap: anywhere }
+.workspace .sidebar-footer > .logout:hover:enabled { color: var(--ink); background: var(--tint); border-color: var(--control-border) }
+.workspace .sidebar-footer > .logout:active:enabled { background: var(--selected); color: var(--ink) }
+.workspace .sidebar-footer > .logout:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-color: transparent; box-shadow: none }
+.account-confirmation[data-kind=logout] .account-confirm-actions {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;
+}
+.account-confirmation[data-kind=logout] .account-confirm-actions button:focus-visible {
+  outline: 2px solid var(--blue); outline-offset: -2px; border-color: transparent; box-shadow: none;
+}
+.account-confirmation[data-kind=logout] .account-confirm-actions .account-confirm-action:focus-visible { outline-color: var(--action-ink) }
+@media (max-width: 1040px) {
+  .workspace .sidebar-footer > .logout { width: auto; min-height: 44px; justify-content: center; padding-inline: 10px; gap: 7px; text-align: center }
+}
+@media (max-width: 420px) {
+  .workspace .sidebar-footer > .logout { width: 44px; height: 44px; min-height: 44px; padding: 0 }
+}
+@media (forced-colors: active) {
+  .workspace .sidebar-footer > .logout { border-color: ButtonText }
+  .workspace .sidebar-footer > .logout:focus-visible { outline-color: Highlight }
+  .account-confirmation[data-kind=logout] .account-confirm-actions button:focus-visible,
+  .account-confirmation[data-kind=logout] .account-confirm-actions .account-confirm-action:focus-visible { outline-color: Highlight }
+}
+
+/* A little breathing room around the two category dividers, while retaining
+   the existing compact link spacing and no edge separators. */
+.workspace .workspace-nav { gap: 19px }
+.workspace .workspace-nav .nav-group + .nav-group { position: relative }
+.workspace .workspace-nav .nav-group + .nav-group::before {
+  content: ""; position: absolute; inset-inline: 13px; top: -10px;
+  border-top: 1px solid var(--line); pointer-events: none;
+}
+@media (max-width: 1040px) {
+  .workspace .workspace-nav { gap: 20px }
+  .workspace .workspace-nav .nav-group + .nav-group::before {
+    inset-inline: auto; inset-inline-start: -10px; top: 4px; bottom: 4px;
+    border-top: 0; border-inline-start: 1px solid var(--line);
+  }
+}
+@media (forced-colors: active) {
+  .workspace .workspace-nav .nav-group + .nav-group::before { border-color: GrayText }
+}

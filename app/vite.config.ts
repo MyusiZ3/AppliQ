@@ -57,7 +57,7 @@ function isClientKey(value: string) {
 }
 
 export default defineConfig(({ mode, command }) => {
-  const env = loadEnv(mode, repo, ['SUPABASE_URL', 'SUPABASE_ANON_KEY'])
+  const env = loadEnv(mode, repo, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GOOGLE_WEB_CLIENT_ID'])
   const url = env.SUPABASE_URL?.trim()
   const key = env.SUPABASE_ANON_KEY?.trim()
   if (!url?.startsWith('https://') || !key || !isClientKey(key)) {
@@ -70,6 +70,7 @@ export default defineConfig(({ mode, command }) => {
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(url),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(key),
+      'import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID': JSON.stringify(env.GOOGLE_WEB_CLIENT_ID?.trim() ?? ''),
     },
     build: { outDir: resolve(repo, 'public/app'), emptyOutDir: true },
     server: { port: 5173, strictPort: true },

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Download, LoaderCircle } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
-import { appUrl, driveLoginPendingKey, restoreSession, supabase } from './client'
+import { restoreSession, supabase } from './client'
+import { GoogleLogin } from './GoogleLogin'
 import Workspace from './Workspace'
 import { readBrowserLocale, saveBrowserLocale, translate, type Locale } from './Language'
 import '@fontsource-variable/plus-jakarta-sans'
@@ -48,30 +49,6 @@ function Login({ initialError }: { initialError: string }) {
     document.documentElement.lang = locale
     document.title = translate(locale, 'Masuk ke AppliQ')
   }, [locale])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(initialError)
-
-  async function login() {
-    setBusy(true)
-    setError('')
-    try {
-      sessionStorage.setItem(driveLoginPendingKey, '1')
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: appUrl,
-          scopes: 'https://www.googleapis.com/auth/drive.file',
-          queryParams: { prompt: 'select_account' },
-        },
-      })
-      if (error) throw error
-    } catch {
-      sessionStorage.removeItem(driveLoginPendingKey)
-      setError('Gagal membuka login Google. Periksa koneksi dan coba lagi.')
-      setBusy(false)
-    }
-  }
-
   return <div className="login">
     <header className="login-header">
       <a href={landing}><ArrowLeft aria-hidden="true" />{l10n('Beranda')}</a>
@@ -81,14 +58,7 @@ function Login({ initialError }: { initialError: string }) {
       <LoginMascot />
       <h1>{l10n('Masuk ke AppliQ')}</h1>
       <p>{l10n('Untuk melihat lamaran dari HP, gunakan akun Google yang sama.')}</p>
-      <button className="google" type="button" disabled={busy} aria-busy={busy} onClick={login}>
-        {busy ? <LoaderCircle className="spin" /> :
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M21.8 12.2c0-.7-.06-1.4-.19-2H12v3.9h5.5c-.25 1.25-.94 2.3-2 3.01A6.2 6.2 0 0 1 12 18.2a6.2 6.2 0 1 1 4.16-10.8l2.96-2.96A10.2 10.2 0 1 0 12 22.2c5.96 0 9.8-4.19 9.8-10Z"/>
-          </svg>}
-        {l10n(busy ? 'Membuka Google…' : 'Lanjutkan dengan Google')}
-      </button>
-      {error && <div className="login-error" role="alert">{l10n(error)}</div>}
+      <GoogleLogin locale={locale} initialError={initialError} />
     </main>
     <footer className="login-footer">
       <a href={landing + 'privacy.html'}>{l10n('Privasi')}</a>

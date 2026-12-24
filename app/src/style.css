@@ -124,23 +124,18 @@ h2 { font-size: 21px }
   line-height: 1.65;
   text-wrap: balance;
 }
-.google {
-  width: 100%;
-  min-height: 52px;
-  padding: 12px 16px;
-  gap: 12px;
-  border-radius: 13px;
-  background: #19191b;
-  color: white;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -.015em;
-  box-shadow: 0 2px 4px #00000012;
+.login-auth-actions { display: grid; justify-items: center; gap: 8px; width: 100%; }
+.login-gis-button { width: 100%; display: flex; justify-content: center; }
+.login-auth-actions .login-auth-status, .login-auth-actions .login-auth-hint {
+  margin: 0; color: #646469; font-size: 12px; line-height: 1.5; text-wrap: balance;
 }
-.google:hover:enabled { background: #303033 }
-.google:active:enabled { background: #09090a }
-.google svg { width: 20px; height: 20px }
-.login-error { margin-top: 16px; color: #98382e; font-size: 13px; text-wrap: balance }
+.login-auth-actions .login-auth-error { margin: 0; color: #98382e; font-size: 13px; line-height: 1.5; text-wrap: balance; }
+.login-redirect, .login-popup-retry, .login-popup-cancel {
+  border: 1px solid #d6d6d9; border-radius: 10px; min-height: 40px;
+  padding: 8px 12px; background: #fff; color: #343438; font-size: 13px; font-weight: 600;
+}
+.login-redirect { width: 100%; }
+.login-redirect:hover:enabled, .login-popup-retry:hover:enabled, .login-popup-cancel:hover:enabled { background: #f0f0f2; }
 .login-footer {
   justify-content: center;
   flex-wrap: wrap;
